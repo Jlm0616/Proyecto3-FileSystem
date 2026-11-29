@@ -1,6 +1,11 @@
 
 package app;
 
+import gui.VentanaTerminal;
+import javax.swing.SwingUtilities;
+import javax.swing.UIManager;
+
+
 
 import almacenamiento.DiscoVirtual;
 import almacenamiento.GestorEspacioLibre;
@@ -52,7 +57,24 @@ public class Main {
             ejecutarPruebas();
             return;
         }
-        launcher.myFileSystem.iniciar(args);
+
+        if (args != null && args.length > 1) {
+            System.out.println("Uso: java app.Main [archivo.fs]");
+            return;
+        }
+        if (args != null && args.length == 1 && !args[0].endsWith(".fs")) {
+            System.out.println("ERROR: El argumento debe ser un archivo .fs.");
+            return;
+        }
+
+        final String discoInicial = args != null && args.length == 1 ? args[0] : null;
+        SwingUtilities.invokeLater(() -> {
+            UIManager.put("ToolTip.background", new java.awt.Color(30, 41, 59));
+            UIManager.put("ToolTip.foreground", java.awt.Color.WHITE);
+            VentanaTerminal ventana = new VentanaTerminal(discoInicial);
+            ventana.setVisible(true);
+            ventana.iniciarMotor();
+        });
     }
 
     /** Pruebas de regresion de la Fase 1. */

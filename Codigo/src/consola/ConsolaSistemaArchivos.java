@@ -61,10 +61,7 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         }
 
         while (true) {
-            String nombreFS = montaje == null
-                    ? "sin-disco"
-                    : montaje.getDisco().getSuperbloque().getNombreFileSystem();
-            System.out.print(nombreFS + "> ");
+            System.out.print(construirPrompt());
             System.out.flush();
 
             if (!entrada.hasNextLine()) {
@@ -172,6 +169,30 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
             } catch (IOException | IllegalArgumentException | IllegalStateException e) {
                 System.out.println("ERROR: " + e.getMessage());
             }
+        }
+    }
+
+
+    /**
+     * Construye el prompt con el usuario y la ruta reales de la sesion.
+     * Ejemplos: root@fsprueba:/user/root#  o  keyner@fsprueba:/user/keyner$
+     */
+    private String construirPrompt() {
+        if (montaje == null || sesion == null || servicioRutas == null) {
+            return "sin-disco> ";
+        }
+
+        String nombreFS = montaje.getDisco().getSuperbloque().getNombreFileSystem();
+        String nombreUsuario = sesion.getUsuarioActual().getNombreUsuario();
+        String simbolo = sesion.getUsuarioActual().esAdministrador() ? "#" : "$";
+
+        try {
+            String rutaActual = servicioRutas.obtenerRutaAbsoluta(
+                    sesion.getDirectorioActual());
+            return nombreUsuario + "@" + nombreFS + ":" + rutaActual + simbolo + " ";
+        } catch (IOException e) {
+            // Un error al consultar la ruta no debe bloquear la terminal.
+            return nombreUsuario + "@" + nombreFS + ":<?>" + simbolo + " ";
         }
     }
 
@@ -764,7 +785,7 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
             }
             return clave;
         }
-        System.out.println("Aviso: esta consola no puede ocultar la contrasena.");
+        System.out.println("Aviso: esta consola ocultara la contrasena.");
         return solicitarTexto(mensaje).toCharArray();
     }
 
