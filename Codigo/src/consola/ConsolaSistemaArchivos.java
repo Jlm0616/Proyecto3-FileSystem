@@ -19,6 +19,8 @@ import servicios.archivos.ServicioEntradas;
 import servicios.archivos.ServicioContenidoArchivos;
 import servicios.seguridad.SesionSistemaArchivos;
 import servicios.seguridad.ServicioUsuariosGrupos;
+import servicios.seguridad.ServicioPermisos;
+import servicios.seguridad.ServicioAtributosFCB;
 import java.util.ArrayList;
 
 /**
@@ -36,6 +38,8 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
     private ServicioContenidoArchivos servicioContenido;
     private SesionSistemaArchivos sesion;
     private ServicioUsuariosGrupos servicioUsuariosGrupos;
+    private ServicioPermisos servicioPermisos;
+    private ServicioAtributosFCB servicioAtributos;
 
     public ConsolaSistemaArchivos() {
         this.entrada = new Scanner(System.in);
@@ -117,6 +121,15 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                     case "passwd":
                         cambiarContrasena(argumento);
                         break;
+                    case "chmod":
+                        cambiarPermisos(argumento);
+                        break;
+                    case "chown":
+                        cambiarPropietario(argumento);
+                        break;
+                    case "chgrp":
+                        cambiarGrupo(argumento);
+                        break;
                     case "pwd":
                         if (!argumento.isEmpty()) {
                             System.out.println("Uso: pwd");
@@ -173,6 +186,9 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         System.out.println("  useradd usuario grupo  Crear usuario y su HOME (solo root)");
         System.out.println("  su usuario       Cambiar de usuario con contrasena");
         System.out.println("  passwd [usuario] Cambiar contrasena propia o restablecer otra como root");
+        System.out.println("  chmod modo ruta  Cambiar permisos (propietario o root)");
+        System.out.println("  chown usuario ruta Cambiar propietario (solo root)");
+        System.out.println("  chgrp grupo ruta Cambiar grupo (root o propietario autorizado)");
         System.out.println("  cd ruta          Cambiar de directorio (/, ., .., rutas absolutas o relativas)");
         System.out.println("  ls [ruta]        Listar contenido del directorio actual o indicado");
         System.out.println("  ls -R [ruta]     Listar directorios recursivamente");
@@ -231,10 +247,25 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                     nuevo.getDisco(), nuevo.getGestorMetadatos(),
                     nuevo.getGestorFCB(), nuevosDirectorios);
 
+            ServicioPermisos nuevosPermisos = new ServicioPermisos(
+                    nuevo.getGestorFCB(), nuevosDirectorios);
+            ServicioAtributosFCB nuevosAtributos = new ServicioAtributosFCB(
+                    nuevo.getDisco(), nuevo.getGestorFCB(), nuevosUsuarios);
+
             // Comprobar la raiz antes de sustituir el montaje anterior.
             FCB raiz = nuevasRutas.resolver("/", FCB.ID_RAIZ);
             if (!raiz.esDirectorio()) {
                 throw new IOException("La raiz del volumen no es un directorio.");
+            }
+
+            // Autenticacion inicial: nunca iniciar automaticamente como root.
+            // Se autentica antes de modificar el montaje anterior.
+            char[] claveMontaje = solicitarContrasena("Contrasena de root para montar: ");
+            modelo.seguridad.Usuario rootAutenticado;
+            try {
+                rootAutenticado = nuevosUsuarios.autenticar("root", claveMontaje);
+            } finally {
+                Arrays.fill(claveMontaje, '\0');
             }
 
             MontadorDisco anterior = montaje;
@@ -244,7 +275,9 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
             servicioEntradas = nuevasEntradas;
             servicioContenido = nuevoContenido;
             servicioUsuariosGrupos = nuevosUsuarios;
-            sesion = new SesionSistemaArchivos(nuevo.getRoot());
+            servicioPermisos = nuevosPermisos;
+            servicioAtributos = nuevosAtributos;
+            sesion = new SesionSistemaArchivos(rootAutenticado);
             nuevo = null; // La consola pasa a ser propietaria del montaje.
 
             if (anterior != null) {
@@ -259,8 +292,8 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
             System.out.println("Disco montado: " + ruta.toAbsolutePath());
             System.out.println("File System: "
                     + montaje.getDisco().getSuperbloque().getNombreFileSystem());
-            System.out.println("Usuario inicial disponible: "
-                    + montaje.getRoot().getNombreUsuario());
+            System.out.println("Sesion autenticada: "
+                    + sesion.getUsuarioActual().getNombreUsuario());
         } catch (IOException | RuntimeException ex) {
             System.out.println("No se pudo montar el disco: " + ex.getMessage());
         } finally {
@@ -415,6 +448,9 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
             throw new IOException("No es un directorio: " + ruta);
         }
 
+        servicioPermisos.exigirRecorrido(destino, sesion.getUsuarioActual());
+        servicioPermisos.exigir(destino, sesion.getUsuarioActual(),
+                ServicioPermisos.EJECUTAR);
         // El directorio actual solo cambia despues de validar el destino.
         sesion.cambiarDirectorio(destino.getId());
     }
@@ -433,6 +469,7 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
             if (!inicio.esDirectorio()) {
                 throw new IOException("No es un directorio: " + ruta);
             }
+            servicioPermisos.exigirListadoRecursivo(inicio, sesion.getUsuarioActual());
             List<String> lineas = new ArrayList<>();
             servicioEntradas.listarRecursivo(inicio,
                     servicioRutas.obtenerRutaAbsoluta(inicio.getId()), lineas);
@@ -455,6 +492,7 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
             throw new IOException("No es un directorio: " + destino.getNombre());
         }
 
+        servicioPermisos.exigirListado(destino, sesion.getUsuarioActual());
         List<FCB> hijos = servicioDirectorios.listarHijos(destino.getId());
         for (FCB hijo : hijos) {
             System.out.println(hijo.getNombre() + (hijo.esDirectorio() ? "/" : ""));
@@ -494,8 +532,8 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
             throw new IOException("El padre no es un directorio: " + rutaPadre);
         }
 
-        // Por ahora la consola trabaja con el usuario inicial root.
-        // La validacion de permisos por sesion se implementara en la fase de seguridad.
+        // Aplicar identidad de sesion y permisos al nuevo directorio.
+        servicioPermisos.exigirModificarDirectorio(padre, sesion.getUsuarioActual());
         int propietario = sesion.getUsuarioActual().getId();
         int grupo = sesion.getUsuarioActual().getIdGrupoPrincipal();
         FCB creado = servicioDirectorios.crearDirectorio(
@@ -512,6 +550,8 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
             System.out.println("Uso: touch ruta");
             return;
         }
+        FCB padre = resolverPadreDeRuta(ruta);
+        servicioPermisos.exigirModificarDirectorio(padre, sesion.getUsuarioActual());
         FCB creado = servicioEntradas.crearArchivo(ruta, sesion.getDirectorioActual(),
                 sesion.getUsuarioActual().getId(), sesion.getUsuarioActual().getIdGrupoPrincipal());
         System.out.println("Archivo creado: "
@@ -527,6 +567,8 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
             System.out.println("Uso: rm [-R] ruta");
             return;
         }
+        FCB objetivo = servicioRutas.resolver(ruta, sesion.getDirectorioActual());
+        servicioPermisos.exigirBorradoRecursivo(objetivo, sesion.getUsuarioActual());
         int total = servicioEntradas.eliminar(
                 ruta, sesion.getDirectorioActual(), recursivo, sesion.getDirectorioActual());
         System.out.println("Entradas eliminadas: " + total);
@@ -543,6 +585,8 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         if (!fcb.esArchivo()) {
             throw new IOException("No es un archivo: " + ruta);
         }
+        servicioPermisos.exigirRecorrido(fcb, sesion.getUsuarioActual());
+        servicioPermisos.exigir(fcb, sesion.getUsuarioActual(), ServicioPermisos.LEER);
         byte[] datos = servicioContenido.leer(fcb.getId());
         String texto = new String(datos, StandardCharsets.UTF_8);
         System.out.print(texto);
@@ -573,6 +617,8 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         if (!fcb.esArchivo()) {
             throw new IOException("No es un archivo: " + ruta);
         }
+        servicioPermisos.exigirRecorrido(fcb, sesion.getUsuarioActual());
+        servicioPermisos.exigir(fcb, sesion.getUsuarioActual(), ServicioPermisos.ESCRIBIR);
         byte[] datos = texto.getBytes(StandardCharsets.UTF_8);
         servicioContenido.escribir(fcb.getId(), datos);
         System.out.println("Contenido guardado: " + datos.length + " bytes.");
@@ -586,15 +632,95 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
             System.out.println("Uso: mv origen destino (sin espacios en las rutas)");
             return;
         }
+        FCB fuente = servicioRutas.resolver(partes[0], sesion.getDirectorioActual());
+        FCB padreFuente = montaje.getGestorFCB().leerFCB(fuente.getIdPadre());
+        servicioPermisos.exigirModificarDirectorio(padreFuente, sesion.getUsuarioActual());
+        FCB destinoExistente = null;
+        try {
+            destinoExistente = servicioRutas.resolver(partes[1], sesion.getDirectorioActual());
+        } catch (IOException e) {
+            if (e.getMessage() == null || !e.getMessage().startsWith("No existe la ruta:")) {
+                throw e;
+            }
+        }
+        FCB padreDestino = destinoExistente != null && destinoExistente.esDirectorio()
+                ? destinoExistente : resolverPadreDeRuta(partes[1]);
+        servicioPermisos.exigirModificarDirectorio(padreDestino, sesion.getUsuarioActual());
         FCB movido = servicioEntradas.mover(partes[0], partes[1], sesion.getDirectorioActual());
         System.out.println("Entrada ubicada en: "
                 + servicioRutas.obtenerRutaAbsoluta(movido.getId()));
     }
 
+    /** Sintaxis: chmod 640 ruta. El modo siempre es octal de tres digitos. */
+    private void cambiarPermisos(String argumento) throws IOException {
+        exigirDiscoMontado();
+        String[] partes = argumento.trim().split("\\s+", 2);
+        if (partes.length != 2 || partes[1].isBlank()) {
+            System.out.println("Uso: chmod modo ruta (ejemplo: chmod 640 archivo.txt)");
+            return;
+        }
+        FCB objetivo = servicioRutas.resolver(partes[1], sesion.getDirectorioActual());
+        servicioPermisos.exigirRecorrido(objetivo, sesion.getUsuarioActual());
+        FCB actualizado = servicioAtributos.chmod(objetivo.getId(),
+                partes[0], sesion.getUsuarioActual());
+        System.out.println("Permisos actualizados: " + actualizado.getNombre()
+                + " (" + String.format("%03o", actualizado.getPermisos()) + ")");
+    }
+
+    /** Sintaxis: chown usuario ruta. Solo root. */
+    private void cambiarPropietario(String argumento) throws IOException {
+        exigirDiscoMontado();
+        String[] partes = argumento.trim().split("\\s+", 2);
+        if (partes.length != 2 || partes[1].isBlank()) {
+            System.out.println("Uso: chown usuario ruta");
+            return;
+        }
+        FCB objetivo = servicioRutas.resolver(partes[1], sesion.getDirectorioActual());
+        servicioPermisos.exigirRecorrido(objetivo, sesion.getUsuarioActual());
+        FCB actualizado = servicioAtributos.chown(objetivo.getId(),
+                partes[0], sesion.getUsuarioActual());
+        System.out.println("Propietario actualizado: " + actualizado.getNombre()
+                + " (UID=" + actualizado.getIdPropietario() + ")");
+    }
+
+    /** Sintaxis: chgrp grupo ruta. Propietario sujeto a membresia. */
+    private void cambiarGrupo(String argumento) throws IOException {
+        exigirDiscoMontado();
+        String[] partes = argumento.trim().split("\\s+", 2);
+        if (partes.length != 2 || partes[1].isBlank()) {
+            System.out.println("Uso: chgrp grupo ruta");
+            return;
+        }
+        FCB objetivo = servicioRutas.resolver(partes[1], sesion.getDirectorioActual());
+        servicioPermisos.exigirRecorrido(objetivo, sesion.getUsuarioActual());
+        FCB actualizado = servicioAtributos.chgrp(objetivo.getId(),
+                partes[0], sesion.getUsuarioActual());
+        System.out.println("Grupo actualizado: " + actualizado.getNombre()
+                + " (GID=" + actualizado.getIdGrupo() + ")");
+    }
+
+    /** Resuelve el padre de una ruta que sera creada, renombrada o movida. */
+    private FCB resolverPadreDeRuta(String ruta) throws IOException {
+        if (ruta == null || ruta.isBlank()) {
+            throw new IOException("La ruta esta vacia.");
+        }
+        String normalizada = ruta.trim();
+        while (normalizada.length() > 1 && normalizada.endsWith("/")) {
+            normalizada = normalizada.substring(0, normalizada.length() - 1);
+        }
+        int separador = normalizada.lastIndexOf('/');
+        String rutaPadre = separador < 0 ? "."
+                : separador == 0 ? "/" : normalizada.substring(0, separador);
+        FCB padre = servicioRutas.resolver(rutaPadre, sesion.getDirectorioActual());
+        if (!padre.esDirectorio()) throw new IOException("El padre no es un directorio.");
+        return padre;
+    }
+
     private void exigirDiscoMontado() {
         if (montaje == null || servicioRutas == null || servicioDirectorios == null
                 || servicioEntradas == null || servicioContenido == null
-                || servicioUsuariosGrupos == null || sesion == null) {
+                || servicioUsuariosGrupos == null || servicioPermisos == null
+                || servicioAtributos == null || sesion == null) {
             throw new IllegalStateException("No hay ningun disco montado.");
         }
     }
@@ -654,6 +780,8 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                 servicioEntradas = null;
                 servicioContenido = null;
                 servicioUsuariosGrupos = null;
+                servicioPermisos = null;
+                servicioAtributos = null;
                 sesion = null;
             }
         }
