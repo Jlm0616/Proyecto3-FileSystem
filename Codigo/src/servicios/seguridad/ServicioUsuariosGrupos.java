@@ -182,6 +182,80 @@ public final class ServicioUsuariosGrupos {
         }
     }
 
+    /** Verifica la identidad contra el hash y sal persistentes. */
+    public Usuario autenticar(String nombre, char[] contrasena) throws IOException {
+        if (nombre == null || nombre.isBlank() || contrasena == null) {
+            throw new IOException("Credenciales invalidas.");
+        }
+        synchronized (disco) {
+            Usuario usuario = buscarUsuario(nombre);
+            if (usuario == null || !SeguridadContrasenas.verificar(
+                    contrasena, usuario.getSalContrasena(),
+                    usuario.getHashContrasena())) {
+                throw new IOException("Usuario o contrasena incorrectos.");
+            }
+            return usuario;
+        }
+    }
+
+    /**
+     * Cambia una contrasena persistente.
+     * El titular debe presentar la contrasena anterior; root puede
+     * restablecer la de otro usuario sin conocerla.
+     */
+    public Usuario cambiarContrasena(String nombre, Usuario actor,
+            char[] anterior, char[] nueva) throws IOException {
+        if (actor == null || nueva == null || nueva.length == 0) {
+            throw new IOException("Datos de cambio de contrasena invalidos.");
+        }
+        synchronized (disco) {
+            Usuario actual = buscarUsuario(nombre);
+            if (actual == null) {
+                throw new IOException("No existe el usuario: " + nombre);
+            }
+            boolean esPropietario = actual.getId() == actor.getId();
+            boolean rootOtro = actor.esAdministrador() && !esPropietario;
+            if (!esPropietario && !rootOtro) {
+                throw new IOException("No tiene permiso para cambiar esa contrasena.");
+            }
+            if (!rootOtro && (anterior == null ||
+                    !SeguridadContrasenas.verificar(anterior,
+                            actual.getSalContrasena(), actual.getHashContrasena()))) {
+                throw new IOException("Contrasena actual incorrecta.");
+            }
+            byte[] sal = null;
+            byte[] hash = null;
+            try {
+                sal = SeguridadContrasenas.generarSal();
+                hash = SeguridadContrasenas.generarHash(nueva, sal);
+                Usuario actualizado = new Usuario(
+                        actual.getId(), actual.getNombreUsuario(),
+                        actual.getNombreCompleto(), actual.getIdGrupoPrincipal(),
+                        hash, sal, actual.getDirectorioHome(),
+                        actual.esAdministrador());
+                metadatos.actualizarUsuario(actual.getId(), actualizado);
+                return actualizado;
+            } finally {
+                if (sal != null) Arrays.fill(sal, (byte) 0);
+                if (hash != null) Arrays.fill(hash, (byte) 0);
+            }
+        }
+    }
+
+    /** Comprueba permisos y existencia antes de solicitar claves. */
+    public Usuario validarCambioContrasena(String nombre, Usuario actor)
+            throws IOException {
+        if (actor == null) throw new IOException("No hay sesion activa.");
+        synchronized (disco) {
+            Usuario usuario = buscarUsuario(nombre);
+            if (usuario == null) throw new IOException("No existe el usuario: " + nombre);
+            if (usuario.getId() != actor.getId() && !actor.esAdministrador()) {
+                throw new IOException("No tiene permiso para cambiar esa contrasena.");
+            }
+            return usuario;
+        }
+    }
+
     private static void exigirAdministrador(Usuario actor) throws IOException {
         if (actor == null || !actor.esAdministrador()) {
             throw new IOException("Solo root puede administrar usuarios y grupos.");

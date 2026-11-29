@@ -62,6 +62,21 @@ public final class GestorMetadatos {
         }
     }
 
+    /** Actualiza un usuario existente conservando su indice y formato binario. */
+    public void actualizarUsuario(long indice, Usuario usuario) throws IOException {
+        if (usuario == null || usuario.getId() != indice) {
+            throw new IllegalArgumentException("El UID no coincide con el registro.");
+        }
+        byte[] registro = SerializadorUsuario.serializar(usuario);
+        long offset = distribucion.obtenerOffsetUsuario(indice);
+        synchronized (disco) {
+            if (estaVacio(disco.leer(offset, SerializadorUsuario.TAMANO))) {
+                throw new IOException("El usuario no existe: UID=" + indice);
+            }
+            disco.escribir(offset, registro);
+        }
+    }
+
     /** Devuelve null si el registro todavia no contiene un usuario. */
     public Usuario leerUsuario(long indice) throws IOException {
         long offset = distribucion.obtenerOffsetUsuario(indice);

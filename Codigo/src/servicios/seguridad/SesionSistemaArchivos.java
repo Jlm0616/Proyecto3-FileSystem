@@ -11,7 +11,7 @@ import modelo.seguridad.Usuario;
  */
 public final class SesionSistemaArchivos {
 
-    private final Usuario usuarioActual;
+    private Usuario usuarioActual;
     private int directorioActual;
 
     public SesionSistemaArchivos(Usuario usuarioInicial) {
@@ -24,6 +24,15 @@ public final class SesionSistemaArchivos {
 
     public Usuario getUsuarioActual() {
         return usuarioActual;
+    }
+
+    /** Cambia la identidad despues de la autenticacion en el servicio. */
+    public void cambiarUsuario(Usuario usuario, int directorioHome) {
+        if (usuario == null || directorioHome < 0) {
+            throw new IllegalArgumentException("Sesion o HOME invalido.");
+        }
+        this.usuarioActual = usuario;
+        this.directorioActual = directorioHome;
     }
 
     public int getDirectorioActual() {

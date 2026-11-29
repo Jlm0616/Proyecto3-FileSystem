@@ -111,6 +111,12 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                     case "useradd":
                         crearUsuario(argumento);
                         break;
+                    case "su":
+                        cambiarUsuario(argumento);
+                        break;
+                    case "passwd":
+                        cambiarContrasena(argumento);
+                        break;
                     case "pwd":
                         if (!argumento.isEmpty()) {
                             System.out.println("Uso: pwd");
@@ -165,6 +171,8 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         System.out.println("  whoami           Mostrar el usuario de la sesion");
         System.out.println("  groupadd nombre  Crear un grupo (solo root)");
         System.out.println("  useradd usuario grupo  Crear usuario y su HOME (solo root)");
+        System.out.println("  su usuario       Cambiar de usuario con contrasena");
+        System.out.println("  passwd [usuario] Cambiar contrasena propia o restablecer otra como root");
         System.out.println("  cd ruta          Cambiar de directorio (/, ., .., rutas absolutas o relativas)");
         System.out.println("  ls [ruta]        Listar contenido del directorio actual o indicado");
         System.out.println("  ls -R [ruta]     Listar directorios recursivamente");
@@ -322,6 +330,69 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         } finally {
             Arrays.fill(clave, '\0');
             if (repetir != null) Arrays.fill(repetir, '\0');
+        }
+    }
+
+    /** Autentica usuario y cambia la sesion a su HOME. */
+    private void cambiarUsuario(String argumento) throws IOException {
+        exigirDiscoMontado();
+        String nombre = argumento.trim();
+        if (nombre.isEmpty() || nombre.contains(" ")) {
+            System.out.println("Uso: su usuario");
+            return;
+        }
+        char[] clave = solicitarContrasena("Contrasena: ");
+        try {
+            var usuario = servicioUsuariosGrupos.autenticar(nombre, clave);
+            FCB home = servicioRutas.resolver(usuario.getDirectorioHome(), FCB.ID_RAIZ);
+            if (!home.esDirectorio()) {
+                throw new IOException("El HOME del usuario no es un directorio.");
+            }
+            sesion.cambiarUsuario(usuario, home.getId());
+            System.out.println("Usuario activo: " + usuario.getNombreUsuario());
+        } finally {
+            Arrays.fill(clave, '\0');
+        }
+    }
+
+    /** Cambia la contrasena conservando UID, grupo y HOME. */
+    private void cambiarContrasena(String argumento) throws IOException {
+        exigirDiscoMontado();
+        String nombre = argumento.isBlank()
+                ? sesion.getUsuarioActual().getNombreUsuario()
+                : argumento.trim();
+        if (nombre.contains(" ")) {
+            System.out.println("Uso: passwd [usuario]");
+            return;
+        }
+        var destino = servicioUsuariosGrupos.validarCambioContrasena(
+                nombre, sesion.getUsuarioActual());
+        boolean restablecerOtro = sesion.getUsuarioActual().esAdministrador()
+                && destino.getId() != sesion.getUsuarioActual().getId();
+        char[] anterior = null;
+        char[] nueva = null;
+        char[] confirmar = null;
+        try {
+            if (!restablecerOtro) {
+                anterior = solicitarContrasena("Contrasena actual: ");
+                // Verificar antes de pedir dos contrasenas nuevas.
+                servicioUsuariosGrupos.autenticar(nombre, anterior);
+            }
+            nueva = solicitarContrasena("Nueva contrasena: ");
+            confirmar = solicitarContrasena("Repita la nueva contrasena: ");
+            if (nueva.length == 0 || !Arrays.equals(nueva, confirmar)) {
+                throw new IOException("Las contrasenas no coinciden o estan vacias.");
+            }
+            var actualizado = servicioUsuariosGrupos.cambiarContrasena(
+                    nombre, sesion.getUsuarioActual(), anterior, nueva);
+            if (sesion.getUsuarioActual().getId() == actualizado.getId()) {
+                sesion.cambiarUsuario(actualizado, sesion.getDirectorioActual());
+            }
+            System.out.println("Contrasena actualizada correctamente.");
+        } finally {
+            if (anterior != null) Arrays.fill(anterior, '\0');
+            if (nueva != null) Arrays.fill(nueva, '\0');
+            if (confirmar != null) Arrays.fill(confirmar, '\0');
         }
     }
 
