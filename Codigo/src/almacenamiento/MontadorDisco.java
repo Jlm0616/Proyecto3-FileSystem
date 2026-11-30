@@ -20,6 +20,7 @@ public final class MontadorDisco implements AutoCloseable {
     private final GestorMetadatos gestorMetadatos;
     private final GestorFCB gestorFCB;
     private final GestorEspacioLibre gestorEspacioLibre;
+    private final TablaArchivosAbiertos tablaArchivosAbiertos;
     private final Usuario root;
     private final Grupo grupoRoot;
     private final FCB directorioRaiz;
@@ -32,6 +33,7 @@ public final class MontadorDisco implements AutoCloseable {
             this.gestorMetadatos = new GestorMetadatos(disco);
             this.gestorFCB = new GestorFCB(disco);
             this.gestorEspacioLibre = new GestorEspacioLibre(disco);
+            this.tablaArchivosAbiertos = new TablaArchivosAbiertos(disco);
 
             Superbloque superbloque = disco.getSuperbloque();
             DistribucionMetadatos distribucion = gestorFCB.getDistribucion();
@@ -122,6 +124,10 @@ public final class MontadorDisco implements AutoCloseable {
 
     public GestorFCB getGestorFCB() {
         return gestorFCB;
+    }
+
+    public TablaArchivosAbiertos getTablaArchivosAbiertos() {
+        return tablaArchivosAbiertos;
     }
 
     public GestorEspacioLibre getGestorEspacioLibre() {

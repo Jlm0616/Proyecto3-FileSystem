@@ -15,6 +15,10 @@ public final class DistribucionMetadatos {
     public static final int TAMANO_REGISTRO_USUARIO = 512;
     public static final int TAMANO_REGISTRO_FCB = 512;
 
+    // Tabla de archivos abiertos: registros fijos al final de los metadatos.
+    public static final int TAMANO_REGISTRO_ARCHIVO_ABIERTO = 64;
+    public static final int MAXIMO_ARCHIVOS_ABIERTOS = 64;
+
     private final long inicioMetadatos;
     private final long tamanoMetadatos;
     private final long finMetadatos;
@@ -32,6 +36,10 @@ public final class DistribucionMetadatos {
     private final long inicioFCB;
     private final long cantidadFCB;
     private final long tamanoTablaFCB;
+
+    private final long inicioArchivosAbiertos;
+    private final long cantidadArchivosAbiertos;
+    private final long tamanoTablaArchivosAbiertos;
 
     /**
      * Calcula la distribucion usando el diseno fisico
@@ -125,6 +133,25 @@ public final class DistribucionMetadatos {
                 inicioGrupos + tamanoTablaGrupos;
 
         // =====================================
+        // TABLA DE ARCHIVOS ABIERTOS: 5 % (maximo 64 entradas)
+        // Se ubica al final de los metadatos para no mover
+        // el inicio de la tabla de FCB.
+        // =====================================
+
+        long presupuestoAbiertos =
+                espacioDisponible / 20;
+
+        cantidadArchivosAbiertos = Math.min(
+                MAXIMO_ARCHIVOS_ABIERTOS,
+                presupuestoAbiertos / TAMANO_REGISTRO_ARCHIVO_ABIERTO);
+
+        tamanoTablaArchivosAbiertos =
+                cantidadArchivosAbiertos * TAMANO_REGISTRO_ARCHIVO_ABIERTO;
+
+        inicioArchivosAbiertos =
+                finMetadatos - tamanoTablaArchivosAbiertos;
+
+        // =====================================
         // TABLA DE FCB: ESPACIO RESTANTE
         // =====================================
 
@@ -132,10 +159,10 @@ public final class DistribucionMetadatos {
                 inicioUsuarios + tamanoTablaUsuarios;
 
         long espacioRestante =
-                finMetadatos - inicioFCB;
+                inicioArchivosAbiertos - inicioFCB;
 
-        cantidadFCB =
-                espacioRestante / TAMANO_REGISTRO_FCB;
+        cantidadFCB = Math.max(0,
+                espacioRestante / TAMANO_REGISTRO_FCB);
 
         tamanoTablaFCB =
                 cantidadFCB * TAMANO_REGISTRO_FCB;
@@ -143,7 +170,8 @@ public final class DistribucionMetadatos {
         // Se requiere al menos un registro de cada tipo.
         if (cantidadGrupos < 1
                 || cantidadUsuarios < 1
-                || cantidadFCB < 1) {
+                || cantidadFCB < 1
+                || cantidadArchivosAbiertos < 1) {
 
             throw new IllegalArgumentException(
                     "El disco no tiene espacio suficiente "
@@ -229,6 +257,18 @@ public final class DistribucionMetadatos {
                 + indice * TAMANO_REGISTRO_FCB;
     }
 
+    /**
+     * Obtiene el offset fisico de una entrada de la
+     * tabla de archivos abiertos (el indice es el descriptor).
+     */
+    public long obtenerOffsetArchivoAbierto(long indice) {
+
+        validarIndice(indice, cantidadArchivosAbiertos);
+
+        return inicioArchivosAbiertos
+                + indice * TAMANO_REGISTRO_ARCHIVO_ABIERTO;
+    }
+
     private static void validarIndice(
             long indice, long cantidad) {
 
@@ -292,7 +332,19 @@ public final class DistribucionMetadatos {
 
     public long getEspacioSinAsignar() {
 
-        return finMetadatos
+        return inicioArchivosAbiertos
                 - (inicioFCB + tamanoTablaFCB);
+    }
+
+    public long getInicioArchivosAbiertos() {
+        return inicioArchivosAbiertos;
+    }
+
+    public long getCantidadArchivosAbiertos() {
+        return cantidadArchivosAbiertos;
+    }
+
+    public long getTamanoTablaArchivosAbiertos() {
+        return tamanoTablaArchivosAbiertos;
     }
 }

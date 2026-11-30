@@ -2,6 +2,7 @@ package consola;
 
 import almacenamiento.FormateadorDisco;
 import almacenamiento.MontadorDisco;
+import almacenamiento.TablaArchivosAbiertos;
 import config.ConfiguracionDisco;
 import java.io.Console;
 import java.io.IOException;
@@ -12,6 +13,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.Scanner;
+import java.util.concurrent.ThreadLocalRandom;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import modelo.archivos.EntradaArchivoAbierto;
 import modelo.archivos.FCB;
 import servicios.archivos.ServicioRutas;
 import servicios.archivos.ServicioDirectorios;
@@ -40,11 +45,18 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
     private ServicioUsuariosGrupos servicioUsuariosGrupos;
     private ServicioPermisos servicioPermisos;
     private ServicioAtributosFCB servicioAtributos;
+    private TablaArchivosAbiertos tablaAbiertos;
+
+    /** Identifica a esta terminal dentro de la tabla de archivos abiertos. */
+    private final int idSesion;
+
+    /** Lineas por pagina del comando less. */
+    private static final int LINEAS_POR_PAGINA = 20;
 
     public ConsolaSistemaArchivos() {
         this.entrada = new Scanner(System.in);
         this.lectorConfiguracion = new LectorConfiguracionDisco(entrada);
-
+        this.idSesion = ThreadLocalRandom.current().nextInt(1, Integer.MAX_VALUE);
     }
 
     /**
@@ -155,6 +167,13 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                     case "cat":
                         mostrarContenido(argumento);
                         break;
+                    case "less":
+                        mostrarPaginado(argumento);
+                        break;
+                    case "viewfilesopen":
+                    case "viewfileopen":
+                        mostrarArchivosAbiertos(argumento);
+                        break;
                     case "write":
                         escribirContenido(argumento);
                         break;
@@ -219,6 +238,8 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         System.out.println("  rm -R ruta       Borrar directorio y contenido recursivamente");
         System.out.println("  mv origen destino Mover o renombrar una entrada");
         System.out.println("  cat ruta         Mostrar el contenido de un archivo");
+        System.out.println("  less ruta        Ver un archivo por paginas (q para salir)");
+        System.out.println("  viewFilesOpen    Ver la tabla de archivos abiertos");
         System.out.println("  write ruta texto Reemplazar contenido (comando provisional)");
         System.out.println("  help             Mostrar esta ayuda");
         System.out.println("  exit             Salir y cerrar el disco");
@@ -273,6 +294,18 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
             ServicioAtributosFCB nuevosAtributos = new ServicioAtributosFCB(
                     nuevo.getDisco(), nuevo.getGestorFCB(), nuevosUsuarios);
 
+            // rm consulta la tabla de archivos abiertos antes de borrar.
+            TablaArchivosAbiertos nuevaTabla = nuevo.getTablaArchivosAbiertos();
+            nuevasEntradas.setVerificadorEnUso(idFCB -> {
+                try {
+                    return nuevaTabla.estaAbierto(idFCB);
+                } catch (IOException e) {
+                    throw new IllegalStateException(
+                            "No se pudo consultar la tabla de archivos abiertos: "
+                            + e.getMessage(), e);
+                }
+            });
+
             // Comprobar la raiz antes de sustituir el montaje anterior.
             FCB raiz = nuevasRutas.resolver("/", FCB.ID_RAIZ);
             if (!raiz.esDirectorio()) {
@@ -289,8 +322,12 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                 Arrays.fill(claveMontaje, '\0');
             }
 
+            // Cerrar lo que esta terminal tuviera abierto en el disco anterior.
+            cerrarArchivosDeSesion();
+
             MontadorDisco anterior = montaje;
             montaje = nuevo;
+            tablaAbiertos = nuevaTabla;
             servicioRutas = nuevasRutas;
             servicioDirectorios = nuevosDirectorios;
             servicioEntradas = nuevasEntradas;
@@ -315,6 +352,18 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                     + montaje.getDisco().getSuperbloque().getNombreFileSystem());
             System.out.println("Sesion autenticada: "
                     + sesion.getUsuarioActual().getNombreUsuario());
+
+            // Entradas de terminales que terminaron sin cerrar sus archivos.
+            try {
+                int huerfanas = tablaAbiertos.limpiarHuerfanas();
+                if (huerfanas > 0) {
+                    System.out.println("Tabla de archivos abiertos: se liberaron "
+                            + huerfanas + " entradas de terminales cerradas.");
+                }
+            } catch (IOException e) {
+                System.out.println("Aviso: no se pudo revisar la tabla de archivos abiertos: "
+                        + e.getMessage());
+            }
         } catch (IOException | RuntimeException ex) {
             System.out.println("No se pudo montar el disco: " + ex.getMessage());
         } finally {
@@ -608,11 +657,151 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         }
         servicioPermisos.exigirRecorrido(fcb, sesion.getUsuarioActual());
         servicioPermisos.exigir(fcb, sesion.getUsuarioActual(), ServicioPermisos.LEER);
-        byte[] datos = servicioContenido.leer(fcb.getId());
-        String texto = new String(datos, StandardCharsets.UTF_8);
-        System.out.print(texto);
-        if (!texto.endsWith("\n")) {
-            System.out.println();
+        // cat abre el archivo, lo lee y lo cierra (queda registrado en la tabla).
+        EntradaArchivoAbierto abierto = abrirArchivo(fcb, EntradaArchivoAbierto.MODO_LECTURA);
+        try {
+            byte[] datos = servicioContenido.leer(fcb.getId());
+            String texto = new String(datos, StandardCharsets.UTF_8);
+            System.out.print(texto);
+            if (!texto.endsWith("\n")) {
+                System.out.println();
+            }
+        } finally {
+            cerrarArchivo(abierto);
+        }
+    }
+
+    /**
+     * less: muestra el archivo por paginas. El archivo permanece
+     * abierto en la tabla hasta que el usuario escribe q.
+     */
+    private void mostrarPaginado(String ruta) throws IOException {
+        exigirDiscoMontado();
+        if (ruta.isBlank()) {
+            System.out.println("Uso: less ruta");
+            return;
+        }
+        FCB fcb = servicioRutas.resolver(ruta, sesion.getDirectorioActual());
+        if (!fcb.esArchivo()) {
+            throw new IOException("No es un archivo: " + ruta);
+        }
+        servicioPermisos.exigirRecorrido(fcb, sesion.getUsuarioActual());
+        servicioPermisos.exigir(fcb, sesion.getUsuarioActual(), ServicioPermisos.LEER);
+
+        EntradaArchivoAbierto abierto = abrirArchivo(fcb, EntradaArchivoAbierto.MODO_LECTURA);
+        try {
+            String texto = new String(servicioContenido.leer(fcb.getId()),
+                    StandardCharsets.UTF_8);
+            String[] lineas = texto.split("\r?\n", -1);
+            int total = lineas.length;
+            if (total > 0 && lineas[total - 1].isEmpty()) {
+                total--; // Salto de linea final.
+            }
+
+            System.out.println("--- " + fcb.getNombre() + " (fd=" + abierto.getDescriptor()
+                    + ", " + total + " lineas) ---");
+            int posicion = 0;
+            while (true) {
+                int fin = Math.min(posicion + LINEAS_POR_PAGINA, total);
+                for (int i = posicion; i < fin; i++) {
+                    System.out.println(lineas[i]);
+                }
+                posicion = fin;
+
+                System.out.print(posicion >= total
+                        ? "(FIN) q para salir: "
+                        : "-- Mas -- Enter: siguiente pagina, q: salir: ");
+                System.out.flush();
+                if (!entrada.hasNextLine()) {
+                    System.out.println();
+                    break;
+                }
+                if (entrada.nextLine().trim().equalsIgnoreCase("q")) {
+                    break;
+                }
+            }
+        } finally {
+            cerrarArchivo(abierto);
+        }
+    }
+
+    /** viewFilesOpen: total y detalle de la tabla de archivos abiertos. */
+    private void mostrarArchivosAbiertos(String argumento) throws IOException {
+        exigirDiscoMontado();
+        if (!argumento.isEmpty()) {
+            System.out.println("Uso: viewFilesOpen");
+            return;
+        }
+        List<EntradaArchivoAbierto> abiertos = tablaAbiertos.listar();
+        System.out.println("Total de archivos abiertos: " + abiertos.size()
+                + " (capacidad de la tabla: " + tablaAbiertos.getCapacidad() + ")");
+        if (abiertos.isEmpty()) {
+            return;
+        }
+
+        SimpleDateFormat formato = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+        System.out.println(String.format("%-4s %-5s %-12s %-22s %-20s %s",
+                "FD", "MODO", "USUARIO", "TERMINAL", "ABIERTO DESDE", "ARCHIVO"));
+        for (EntradaArchivoAbierto e : abiertos) {
+            boolean propia = e.getIdSesion() == idSesion
+                    && e.getPidProceso() == tablaAbiertos.getPidProceso();
+            String terminal = "pid " + e.getPidProceso() + (propia ? " (esta)" : "");
+            System.out.println(String.format("%-4d %-5s %-12s %-22s %-20s %s",
+                    e.getDescriptor(),
+                    e.esEscritura() ? "W" : "R",
+                    nombreDeUsuario(e.getIdUsuario()),
+                    terminal,
+                    formato.format(new Date(e.getFechaApertura())),
+                    rutaDeFCB(e.getIdFCB())));
+        }
+    }
+
+    /** Registra la apertura de un archivo en la tabla compartida. */
+    private EntradaArchivoAbierto abrirArchivo(FCB fcb, char modo) throws IOException {
+        return tablaAbiertos.abrir(fcb.getId(),
+                sesion.getUsuarioActual().getId(), modo, idSesion);
+    }
+
+    /** Libera el descriptor; un fallo al cerrar no debe ocultar otro error. */
+    private void cerrarArchivo(EntradaArchivoAbierto abierto) {
+        try {
+            tablaAbiertos.cerrar(abierto.getDescriptor(), idSesion);
+        } catch (IOException e) {
+            System.out.println("Aviso: no se pudo cerrar fd=" + abierto.getDescriptor()
+                    + ": " + e.getMessage());
+        }
+    }
+
+    /** Cierra todo lo que esta terminal tenga abierto en el disco actual. */
+    private void cerrarArchivosDeSesion() {
+        if (tablaAbiertos == null) {
+            return;
+        }
+        try {
+            tablaAbiertos.cerrarSesion(idSesion);
+        } catch (IOException e) {
+            System.out.println("Aviso: no se pudieron cerrar los archivos abiertos: "
+                    + e.getMessage());
+        }
+    }
+
+    private String nombreDeUsuario(int uid) {
+        try {
+            var usuario = montaje.getGestorMetadatos().leerUsuario(uid);
+            if (usuario != null) {
+                return usuario.getNombreUsuario();
+            }
+        } catch (IOException | RuntimeException e) {
+            // Se muestra el UID si no se puede leer el usuario.
+        }
+        return "uid=" + uid;
+    }
+
+    private String rutaDeFCB(int idFCB) {
+        try {
+            return servicioRutas.obtenerRutaAbsoluta(idFCB);
+        } catch (IOException | RuntimeException e) {
+            return "<FCB " + idFCB + ">";
         }
     }
 
@@ -641,7 +830,13 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         servicioPermisos.exigirRecorrido(fcb, sesion.getUsuarioActual());
         servicioPermisos.exigir(fcb, sesion.getUsuarioActual(), ServicioPermisos.ESCRIBIR);
         byte[] datos = texto.getBytes(StandardCharsets.UTF_8);
-        servicioContenido.escribir(fcb.getId(), datos);
+        // Escritura exclusiva: falla si otra terminal tiene el archivo abierto.
+        EntradaArchivoAbierto abierto = abrirArchivo(fcb, EntradaArchivoAbierto.MODO_ESCRITURA);
+        try {
+            servicioContenido.escribir(fcb.getId(), datos);
+        } finally {
+            cerrarArchivo(abierto);
+        }
         System.out.println("Contenido guardado: " + datos.length + " bytes.");
     }
 
@@ -741,7 +936,8 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         if (montaje == null || servicioRutas == null || servicioDirectorios == null
                 || servicioEntradas == null || servicioContenido == null
                 || servicioUsuariosGrupos == null || servicioPermisos == null
-                || servicioAtributos == null || sesion == null) {
+                || servicioAtributos == null || tablaAbiertos == null
+                || sesion == null) {
             throw new IllegalStateException("No hay ningun disco montado.");
         }
     }
@@ -792,9 +988,11 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
     @Override
     public void close() throws IOException {
         if (montaje != null) {
+            cerrarArchivosDeSesion();
             try {
                 montaje.close();
             } finally {
+                tablaAbiertos = null;
                 montaje = null;
                 servicioRutas = null;
                 servicioDirectorios = null;
