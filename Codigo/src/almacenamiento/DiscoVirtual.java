@@ -6,6 +6,7 @@ import config.ConfiguracionDisco;
 import config.ValidadorConfiguracion;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.ThreadLocalRandom;
@@ -332,6 +333,26 @@ public final class DiscoVirtual implements AutoCloseable {
 
         // Sincronizar los cambios con el archivo fisico.
         archivo.getFD().sync();
+    }
+
+    /**
+     * Bloquea en forma exclusiva una region del archivo .fs para
+     * que otras terminales (otros procesos) no la modifiquen a la vez.
+     *
+     * Bloquea hasta obtener el candado. El llamador debe sincronizar
+     * sobre este disco antes de invocarlo, porque dos hilos de la misma
+     * JVM no pueden solicitar candados superpuestos.
+     */
+    public FileLock bloquearRegion(
+            long posicion, long cantidad) throws IOException {
+
+        if (cantidad <= 0 || cantidad > Integer.MAX_VALUE) {
+            throw new IllegalArgumentException(
+                    "Tamano de region invalido para bloquear.");
+        }
+        validarRango(posicion, (int) cantidad);
+
+        return archivo.getChannel().lock(posicion, cantidad, false);
     }
 
     /**

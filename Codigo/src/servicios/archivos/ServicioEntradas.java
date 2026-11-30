@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.IntPredicate;
 import modelo.archivos.FCB;
 
 /**
@@ -21,6 +22,9 @@ public final class ServicioEntradas {
     private final ServicioRutas rutas;
     private final ServicioDirectorios directorios;
     private final ServicioContenidoArchivos contenido;
+
+    /** Indica si un FCB esta abierto; null = no se verifica. */
+    private IntPredicate verificadorEnUso;
 
     public ServicioEntradas(GestorFCB gestor, ServicioRutas rutas,
             ServicioDirectorios directorios) {
@@ -37,6 +41,14 @@ public final class ServicioEntradas {
         this.rutas = rutas;
         this.directorios = directorios;
         this.contenido = contenido;
+    }
+
+    /**
+     * Conecta la tabla de archivos abiertos: rm no borrara
+     * archivos que alguna terminal tenga abiertos.
+     */
+    public void setVerificadorEnUso(IntPredicate verificador) {
+        this.verificadorEnUso = verificador;
     }
 
     /** Crea un archivo vacio sin sobrescribir uno existente. */
@@ -152,6 +164,10 @@ public final class ServicioEntradas {
         reunirPostorden(objetivo, recursivo, orden, new HashSet<>());
         // Validar el arbol completo antes de borrar cualquier entrada.
         for (FCB fcb : orden) {
+            if (verificadorEnUso != null && verificadorEnUso.test(fcb.getId())) {
+                throw new IOException("Archivo en uso (abierto en alguna terminal): "
+                        + fcb.getNombre());
+            }
             if (fcb.getCantidadEnlaces() != 1) {
                 throw new IOException("No se pueden eliminar entradas con varios enlaces: "
                         + fcb.getNombre());
