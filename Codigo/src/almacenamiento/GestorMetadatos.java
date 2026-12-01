@@ -1,9 +1,11 @@
 package almacenamiento;
 
+import almacenamiento.serializacion.SerializadorEncabezadoMetadatos;
 import almacenamiento.serializacion.SerializadorGrupo;
 import almacenamiento.serializacion.SerializadorUsuario;
 import java.io.IOException;
 import modelo.disco.DistribucionMetadatos;
+import modelo.disco.EncabezadoMetadatos;
 import modelo.seguridad.Grupo;
 import modelo.seguridad.Usuario;
 
@@ -84,6 +86,23 @@ public final class GestorMetadatos {
             byte[] registro = disco.leer(offset, SerializadorUsuario.TAMANO);
             return estaVacio(registro)
                     ? null : SerializadorUsuario.deserializar(registro);
+        }
+    }
+
+    /** Escribe el encabezado de la region de metadatos. */
+    public void guardarEncabezado(EncabezadoMetadatos encabezado) throws IOException {
+        byte[] registro = SerializadorEncabezadoMetadatos.serializar(encabezado);
+        synchronized (disco) {
+            disco.escribir(distribucion.getInicioEncabezado(), registro);
+        }
+    }
+
+    /** Devuelve null si el disco no tiene un encabezado valido. */
+    public EncabezadoMetadatos leerEncabezado() throws IOException {
+        synchronized (disco) {
+            return SerializadorEncabezadoMetadatos.deserializar(disco.leer(
+                    distribucion.getInicioEncabezado(),
+                    SerializadorEncabezadoMetadatos.TAMANO));
         }
     }
 
