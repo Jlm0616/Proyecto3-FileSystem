@@ -225,33 +225,37 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
 
     private void mostrarAyuda() {
         System.out.println("Comandos disponibles:");
-        System.out.println("  format           Crear un disco virtual nuevo (interactivo)");
-        System.out.println("  mount archivo.fs Montar un disco existente");
-        System.out.println("  info             Ver informacion del disco montado");
-        System.out.println("  pwd              Mostrar directorio actual");
-        System.out.println("  whoami           Mostrar el usuario de la sesion");
-        System.out.println("  groupadd nombre  Crear un grupo (solo root)");
-        System.out.println("  useradd usuario grupo  Crear usuario y su HOME (solo root)");
-        System.out.println("  su usuario       Cambiar de usuario con contrasena");
-        System.out.println("  passwd [usuario] Cambiar contrasena propia o restablecer otra como root");
-        System.out.println("  chmod modo ruta  Cambiar permisos: 75 (dueno, grupo) o 640");
-        System.out.println("  chown usuario ruta Cambiar propietario (solo root)");
-        System.out.println("  chgrp grupo ruta Cambiar grupo (root o propietario autorizado)");
-        System.out.println("  cd ruta          Cambiar de directorio (/, ., .., rutas absolutas o relativas)");
-        System.out.println("  ls [ruta]        Listar contenido del directorio actual o indicado");
-        System.out.println("  ls -R [ruta]     Listar directorios recursivamente");
-        System.out.println("  mkdir ruta       Crear un directorio (el padre debe existir)");
-        System.out.println("  touch ruta       Crear un archivo vacio");
-        System.out.println("  rm ruta          Borrar archivo o directorio vacio");
-        System.out.println("  rm -R ruta       Borrar directorio y contenido recursivamente");
-        System.out.println("  mv origen destino Mover o renombrar una entrada");
-        System.out.println("  cat ruta         Mostrar el contenido de un archivo");
-        System.out.println("  less ruta        Ver un archivo por paginas (q para salir)");
-        System.out.println("  viewFilesOpen    Ver la tabla de archivos abiertos");
-        System.out.println("  write ruta texto Reemplazar contenido (comando provisional)");
-        System.out.println("  help             Mostrar esta ayuda");
-        System.out.println("  exit             Salir y cerrar el disco");
-        System.out.println("Otros comandos de archivos y usuarios se agregaran posteriormente.");
+        System.out.println(" Disco");
+        System.out.println("  format                 Crear un disco virtual nuevo (interactivo)");
+        System.out.println("  mount archivo.fs       Montar un disco existente");
+        System.out.println("  infoFS                 Tamano, espacio utilizado/disponible y estructuras");
+        System.out.println("  viewFilesOpen          Ver la tabla de archivos abiertos");
+        System.out.println(" Usuarios y grupos");
+        System.out.println("  useradd usuario [grupo] Crear usuario (pide nombre completo y contrasena)");
+        System.out.println("  groupadd nombre        Crear un grupo (solo root)");
+        System.out.println("  passwd [usuario]       Cambiar contrasena propia o de otro (root)");
+        System.out.println("  su [usuario]           Cambiar de usuario (sin usuario: root)");
+        System.out.println("  whoami                 Mostrar usuario y nombre completo");
+        System.out.println(" Directorios");
+        System.out.println("  pwd                    Mostrar directorio actual");
+        System.out.println("  cd ruta                Cambiar de directorio (/, .., absolutas o relativas)");
+        System.out.println("  ls [-R] [ruta]         Listar contenido (-R recursivo)");
+        System.out.println("  mkdir ruta [ruta2 ...] Crear uno o varios directorios");
+        System.out.println(" Archivos");
+        System.out.println("  touch ruta             Crear un archivo vacio");
+        System.out.println("  cat ruta               Mostrar el contenido (abre y cierra el archivo)");
+        System.out.println("  less ruta              Ver por paginas (q para salir y cerrar)");
+        System.out.println("  write ruta texto       Reemplazar contenido (provisional hasta note)");
+        System.out.println("  mv origen destino      Mover o renombrar");
+        System.out.println("  rm [-R] ruta           Borrar archivo o directorio (-R recursivo)");
+        System.out.println(" Permisos");
+        System.out.println("  chmod modo ruta        Permisos: 75 (dueno, grupo) o 640 (con otros)");
+        System.out.println("  chown usuario ruta     Cambiar propietario (solo root)");
+        System.out.println("  chgrp grupo ruta       Cambiar grupo (root o propietario)");
+        System.out.println(" Terminal");
+        System.out.println("  clear                  Limpiar la pantalla");
+        System.out.println("  help                   Mostrar esta ayuda");
+        System.out.println("  exit                   Salir y cerrar el disco");
     }
 
     private void formatearInteractivo() throws IOException {
