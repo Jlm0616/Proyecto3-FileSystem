@@ -18,6 +18,7 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import modelo.archivos.EntradaArchivoAbierto;
 import modelo.archivos.FCB;
+import modelo.disco.DistribucionMetadatos;
 import servicios.archivos.ServicioRutas;
 import servicios.archivos.ServicioDirectorios;
 import servicios.archivos.ServicioEntradas;
@@ -177,6 +178,9 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                     case "viewfilesopen":
                     case "viewfileopen":
                         mostrarArchivosAbiertos(argumento);
+                        break;
+                    case "viewfcb":
+                        mostrarFCB(argumento);
                         break;
                     case "write":
                         escribirContenido(argumento);
@@ -824,6 +828,75 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                     formato.format(new Date(e.getFechaApertura())),
                     rutaDeFCB(e.getIdFCB())));
         }
+    }
+
+    /**
+     * viewFCB ruta: muestra el bloque de control del archivo o directorio
+     * con los atributos de la Tabla 12.1 (Stallings): nombre, tipo,
+     * ubicacion, propietario, grupo, permisos, tamano, fechas y enlaces,
+     * ademas de la posicion real del registro FCB dentro del .fs.
+     */
+    private void mostrarFCB(String argumento) throws IOException {
+        exigirDiscoMontado();
+        String ruta = argumento.trim();
+        if (ruta.isEmpty()) {
+            System.out.println("Uso: viewFCB ruta");
+            return;
+        }
+        FCB fcb = servicioRutas.resolver(ruta, sesion.getDirectorioActual());
+        servicioPermisos.exigirRecorrido(fcb, sesion.getUsuarioActual());
+
+        SimpleDateFormat formato = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+        long offsetRegistro = montaje.getGestorFCB().getDistribucion()
+                .obtenerOffsetFCB(fcb.getId());
+
+        System.out.println("FCB #" + fcb.getId() + "  " + rutaDeFCB(fcb.getId()));
+        imprimirAtributo("Nombre", fcb.getNombre());
+        imprimirAtributo("Tipo", fcb.esDirectorio() ? "Directorio" : "Archivo");
+        imprimirAtributo("Ubicacion", fcb.esRaiz() ? "(raiz)"
+                : rutaDeFCB(fcb.getIdPadre()) + " (FCB padre #" + fcb.getIdPadre() + ")");
+        imprimirAtributo("Propietario", nombreDeUsuario(fcb.getIdPropietario())
+                + " (UID " + fcb.getIdPropietario() + ")");
+        imprimirAtributo("Grupo", nombreDeGrupo(fcb.getIdGrupo())
+                + " (GID " + fcb.getIdGrupo() + ")");
+        imprimirAtributo("Permisos", cadenaPermisos(fcb)
+                + " (" + fcb.getPermisosOctales() + ")");
+        imprimirAtributo("Tamano", fcb.getTamanoBytes() + " bytes");
+        imprimirAtributo("Creado", formato.format(new Date(fcb.getFechaCreacion())));
+        imprimirAtributo("Modificado", formato.format(new Date(fcb.getFechaModificacion())));
+        imprimirAtributo("Ultimo acceso", fcb.getFechaAcceso() > 0
+                ? formato.format(new Date(fcb.getFechaAcceso())) : "-");
+        imprimirAtributo("Enlaces", String.valueOf(fcb.getCantidadEnlaces()));
+        imprimirAtributo("Registro FCB", "byte " + offsetRegistro
+                + " (0x" + Long.toHexString(offsetRegistro).toUpperCase(Locale.ROOT)
+                + ") del .fs, " + DistribucionMetadatos.TAMANO_REGISTRO_FCB + " bytes");
+    }
+
+    private static void imprimirAtributo(String nombre, String valor) {
+        System.out.println(String.format("  %-16s %s", nombre + ":", valor));
+    }
+
+    /** Permisos al estilo ls -l: d/- seguido de rwx de dueno, grupo y otros. */
+    private static String cadenaPermisos(FCB fcb) {
+        StringBuilder texto = new StringBuilder(fcb.esDirectorio() ? "d" : "-");
+        String letras = "rwx";
+        for (int bit = 8; bit >= 0; bit--) {
+            texto.append((fcb.getPermisos() & (1 << bit)) != 0
+                    ? letras.charAt((8 - bit) % 3) : '-');
+        }
+        return texto.toString();
+    }
+
+    private String nombreDeGrupo(int gid) {
+        try {
+            var grupo = montaje.getGestorMetadatos().leerGrupo(gid);
+            if (grupo != null) {
+                return grupo.getNombre();
+            }
+        } catch (IOException | RuntimeException e) {
+            // Se muestra el GID si no se puede leer el grupo.
+        }
+        return "gid=" + gid;
     }
 
     /** Registra la apertura de un archivo en la tabla compartida. */
