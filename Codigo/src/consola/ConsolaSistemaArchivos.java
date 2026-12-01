@@ -405,34 +405,55 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                 + " (GID=" + grupo.getId() + ")");
     }
 
-    /** Crea usuario persistente con grupo existente y HOME privado. */
+    /**
+     * useradd usuario [grupo]
+     * Pide nombre completo, contrasena y confirmacion. Si no se indica grupo,
+     * se usa (y si hace falta se crea) un grupo con el mismo nombre del usuario.
+     */
     private void crearUsuario(String argumento) throws IOException {
         exigirDiscoMontado();
         String[] partes = argumento.trim().split("\\s+");
-        if (argumento.isBlank() || partes.length != 2) {
-            System.out.println("Uso: useradd usuario grupo");
+        if (argumento.isBlank() || partes.length > 2) {
+            System.out.println("Uso: useradd usuario [grupo]");
             return;
         }
         if (!sesion.getUsuarioActual().esAdministrador()) {
             throw new IOException("Solo root puede crear usuarios.");
         }
-        // Verificar permisos, nombre, duplicados, grupo y HOME ANTES de pedir clave.
-        servicioUsuariosGrupos.validarNuevoUsuario(
-                partes[0], partes[1], sesion.getUsuarioActual());
+        String nombre = partes[0];
+        boolean grupoIndicado = partes.length == 2;
+        String nombreGrupo = grupoIndicado ? partes[1] : nombre;
+        boolean crearGrupoPropio = !grupoIndicado
+                && servicioUsuariosGrupos.buscarGrupo(nombreGrupo) == null;
 
-        char[] clave = solicitarContrasena("Contrasena del usuario nuevo: ");
+        // Verificar permisos, nombre, duplicados, grupo y HOME ANTES de pedir datos.
+        // Si el grupo propio aun no existe, se valida el resto con el grupo root.
+        servicioUsuariosGrupos.validarNuevoUsuario(nombre,
+                crearGrupoPropio ? "root" : nombreGrupo, sesion.getUsuarioActual());
+
+        String nombreCompleto = ServicioUsuariosGrupos.validarNombreCompleto(
+                solicitarTexto("Nombre completo: "));
+
+        char[] clave = solicitarContrasena("Contrasena: ");
         char[] repetir = null;
         try {
-            repetir = solicitarContrasena("Repita la contrasena: ");
+            repetir = solicitarContrasena("Confirme la contrasena: ");
             if (clave.length == 0 || !Arrays.equals(clave, repetir)) {
                 throw new IllegalArgumentException(
                         "Las contrasenas no coinciden o estan vacias.");
             }
-            var usuario = servicioUsuariosGrupos.crearUsuario(
-                    partes[0], partes[1], clave, sesion.getUsuarioActual());
+            if (crearGrupoPropio) {
+                var grupo = servicioUsuariosGrupos.crearGrupo(
+                        nombreGrupo, sesion.getUsuarioActual());
+                System.out.println("Grupo creado: " + grupo.getNombre()
+                        + " (GID=" + grupo.getId() + ")");
+            }
+            var usuario = servicioUsuariosGrupos.crearUsuario(nombre, nombreGrupo,
+                    nombreCompleto, clave, sesion.getUsuarioActual());
             System.out.println("Usuario creado: " + usuario.getNombreUsuario()
-                    + " (UID=" + usuario.getId() + ", HOME="
-                    + usuario.getDirectorioHome() + ")");
+                    + " - " + usuario.getNombreCompleto()
+                    + " (UID=" + usuario.getId() + ", grupo=" + nombreGrupo
+                    + ", HOME=" + usuario.getDirectorioHome() + ")");
         } finally {
             Arrays.fill(clave, '\0');
             if (repetir != null) Arrays.fill(repetir, '\0');
