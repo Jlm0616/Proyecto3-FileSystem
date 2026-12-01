@@ -569,14 +569,37 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         }
     }
 
-    /** Crea un directorio persistente a partir de una ruta absoluta o relativa. */
-    private void crearDirectorio(String ruta) throws IOException {
+    /**
+     * mkdir ruta1 [ruta2 ...]: crea uno o varios directorios.
+     * Un error en un nombre se informa y no detiene a los demas.
+     */
+    private void crearDirectorio(String argumento) throws IOException {
         exigirDiscoMontado();
-        if (ruta.isBlank()) {
-            System.out.println("Uso: mkdir ruta");
+        if (argumento.isBlank()) {
+            System.out.println("Uso: mkdir ruta [ruta2 ruta3 ...]");
             return;
         }
 
+        String[] rutas = argumento.trim().split("\\s+");
+        if (rutas.length == 1) {
+            crearUnDirectorio(rutas[0]);
+            return;
+        }
+
+        int creados = 0;
+        for (String ruta : rutas) {
+            try {
+                crearUnDirectorio(ruta);
+                creados++;
+            } catch (IOException | IllegalArgumentException | IllegalStateException e) {
+                System.out.println("ERROR (" + ruta + "): " + e.getMessage());
+            }
+        }
+        System.out.println("Directorios creados: " + creados + " de " + rutas.length);
+    }
+
+    /** Crea un directorio persistente a partir de una ruta absoluta o relativa. */
+    private void crearUnDirectorio(String ruta) throws IOException {
         // Se admite una barra final, por ejemplo mkdir documentos/.
         String normalizada = ruta.trim();
         while (normalizada.endsWith("/") && normalizada.length() > 1) {
