@@ -50,6 +50,9 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
     /** Identifica a esta terminal dentro de la tabla de archivos abiertos. */
     private final int idSesion;
 
+    /** Evita repetir el aviso de contrasena visible en cada solicitud. */
+    private boolean avisoContrasenaVisibleMostrado;
+
     /** Lineas por pagina del comando less. */
     private static final int LINEAS_POR_PAGINA = 20;
 
@@ -1007,7 +1010,12 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
             }
             return clave;
         }
-        System.out.println("Aviso: esta consola ocultara la contrasena.");
+        // Sin consola real (NetBeans, GUI, entrada redirigida) no se puede
+        // ocultar lo que se escribe. Se avisa una sola vez por sesion.
+        if (!avisoContrasenaVisibleMostrado) {
+            System.out.println("Aviso: esta terminal no puede ocultar las contrasenas.");
+            avisoContrasenaVisibleMostrado = true;
+        }
         return solicitarTexto(mensaje).toCharArray();
     }
 
