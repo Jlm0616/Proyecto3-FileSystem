@@ -9,6 +9,7 @@ import java.util.Arrays;
 import modelo.archivos.FCB;
 import modelo.disco.DistribucionDisco;
 import modelo.disco.DistribucionMetadatos;
+import modelo.disco.EncabezadoMetadatos;
 import modelo.seguridad.Grupo;
 import modelo.seguridad.SeguridadContrasenas;
 import modelo.seguridad.Usuario;
@@ -101,6 +102,10 @@ public final class FormateadorDisco {
                 gestorFCB.guardarFCB(0, raiz);
                 gestorFCB.guardarFCB(1, user);
                 gestorFCB.guardarFCB(2, homeRoot);
+
+                // Fecha de formateo para infoFS.
+                gestorMetadatos.guardarEncabezado(
+                        EncabezadoMetadatos.nuevo(System.currentTimeMillis()));
             }
 
             completado = true;

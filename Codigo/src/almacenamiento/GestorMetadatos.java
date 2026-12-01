@@ -4,6 +4,7 @@ import almacenamiento.serializacion.SerializadorEncabezadoMetadatos;
 import almacenamiento.serializacion.SerializadorGrupo;
 import almacenamiento.serializacion.SerializadorUsuario;
 import java.io.IOException;
+import java.nio.channels.FileLock;
 import modelo.disco.DistribucionMetadatos;
 import modelo.disco.EncabezadoMetadatos;
 import modelo.seguridad.Grupo;
@@ -94,6 +95,32 @@ public final class GestorMetadatos {
         byte[] registro = SerializadorEncabezadoMetadatos.serializar(encabezado);
         synchronized (disco) {
             disco.escribir(distribucion.getInicioEncabezado(), registro);
+        }
+    }
+
+    /**
+     * Suma un montaje y guarda su fecha. Usa un candado sobre el encabezado
+     * porque varias terminales pueden montar el mismo disco a la vez.
+     *
+     * @param fechaFormateoRespaldo fecha a usar si el disco no tenia
+     *        encabezado (discos formateados antes de existir este registro).
+     */
+    public EncabezadoMetadatos registrarMontaje(long fechaFormateoRespaldo)
+            throws IOException {
+        long inicio = distribucion.getInicioEncabezado();
+        synchronized (disco) {
+            try (FileLock candado = disco.bloquearRegion(
+                    inicio, SerializadorEncabezadoMetadatos.TAMANO)) {
+                EncabezadoMetadatos actual = leerEncabezado();
+                if (actual == null) {
+                    actual = EncabezadoMetadatos.nuevo(fechaFormateoRespaldo > 0
+                            ? fechaFormateoRespaldo : System.currentTimeMillis());
+                }
+                EncabezadoMetadatos actualizado =
+                        actual.conMontaje(System.currentTimeMillis());
+                guardarEncabezado(actualizado);
+                return actualizado;
+            }
         }
     }
 

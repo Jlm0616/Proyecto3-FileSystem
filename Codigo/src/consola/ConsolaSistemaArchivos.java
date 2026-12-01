@@ -361,6 +361,15 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                     + sesion.getUsuarioActual().getNombreUsuario());
 
             // Entradas de terminales que terminaron sin cerrar sus archivos.
+            // Registrar el montaje (fecha y contador) en el encabezado de metadatos.
+            try {
+                montaje.getGestorMetadatos().registrarMontaje(
+                        montaje.getDirectorioRaiz().getFechaCreacion());
+            } catch (IOException | RuntimeException e) {
+                System.out.println("Aviso: no se pudo registrar el montaje: "
+                        + e.getMessage());
+            }
+
             try {
                 int huerfanas = tablaAbiertos.limpiarHuerfanas();
                 if (huerfanas > 0) {
