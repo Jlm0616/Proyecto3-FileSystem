@@ -388,7 +388,9 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
             System.out.println("Uso: whoami");
             return;
         }
-        System.out.println(sesion.getUsuarioActual().getNombreUsuario());
+        var usuario = sesion.getUsuarioActual();
+        System.out.println("username: " + usuario.getNombreUsuario());
+        System.out.println("Full name: " + usuario.getNombreCompleto());
     }
 
     /** Crea un grupo y lo escribe en la tabla binaria del disco. */
