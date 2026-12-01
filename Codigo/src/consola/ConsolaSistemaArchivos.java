@@ -180,6 +180,10 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                     case "write":
                         escribirContenido(argumento);
                         break;
+                    case "clear":
+                    case "cls":
+                        limpiarPantalla();
+                        break;
                     case "exit":
                     case "salir":
                         System.out.println("Sistema cerrado.");
@@ -982,6 +986,16 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         FCB padre = servicioRutas.resolver(rutaPadre, sesion.getDirectorioActual());
         if (!padre.esDirectorio()) throw new IOException("El padre no es un directorio.");
         return padre;
+    }
+
+    /**
+     * clear: limpia la pantalla con la secuencia ANSI ESC[H ESC[2J.
+     * Funciona en Windows Terminal, PowerShell, Linux y en la GUI del proyecto
+     * (VentanaTerminal reconoce la secuencia). No requiere disco montado.
+     */
+    private void limpiarPantalla() {
+        System.out.print("\u001b[H\u001b[2J");
+        System.out.flush();
     }
 
     private void exigirDiscoMontado() {
