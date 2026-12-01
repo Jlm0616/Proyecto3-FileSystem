@@ -870,6 +870,34 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         imprimirAtributo("Registro FCB", "byte " + offsetRegistro
                 + " (0x" + Long.toHexString(offsetRegistro).toUpperCase(Locale.ROOT)
                 + ") del .fs, " + DistribucionMetadatos.TAMANO_REGISTRO_FCB + " bytes");
+        mostrarEstadoApertura(fcb);
+    }
+
+    /**
+     * Estado "abierto/cerrado" del FCB segun la tabla de archivos abiertos
+     * (uso actual, Tabla 12.1). Lista quien lo tiene abierto y en que modo,
+     * incluidas otras terminales sobre el mismo disco.
+     */
+    private void mostrarEstadoApertura(FCB fcb) throws IOException {
+        if (!fcb.esArchivo()) {
+            imprimirAtributo("Estado", "- (los directorios no se abren)");
+            return;
+        }
+        List<EntradaArchivoAbierto> aperturas = tablaAbiertos.buscarPorFCB(fcb.getId());
+        if (aperturas.isEmpty()) {
+            imprimirAtributo("Estado", "CERRADO");
+            return;
+        }
+        imprimirAtributo("Estado", "ABIERTO (" + aperturas.size()
+                + (aperturas.size() == 1 ? " apertura)" : " aperturas)"));
+        for (EntradaArchivoAbierto e : aperturas) {
+            boolean propia = e.getIdSesion() == idSesion
+                    && e.getPidProceso() == tablaAbiertos.getPidProceso();
+            System.out.println("                   fd=" + e.getDescriptor()
+                    + " modo " + (e.esEscritura() ? "W" : "R")
+                    + " por " + nombreDeUsuario(e.getIdUsuario())
+                    + " (pid " + e.getPidProceso() + (propia ? ", esta terminal" : "") + ")");
+        }
     }
 
     private static void imprimirAtributo(String nombre, String valor) {
