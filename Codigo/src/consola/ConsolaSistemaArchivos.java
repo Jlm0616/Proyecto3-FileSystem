@@ -16,6 +16,7 @@ import java.util.Scanner;
 import java.util.concurrent.ThreadLocalRandom;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import modelo.archivos.BloqueAsignado;
 import modelo.archivos.EntradaArchivoAbierto;
 import modelo.archivos.FCB;
 import modelo.disco.DistribucionMetadatos;
@@ -871,6 +872,47 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                 + " (0x" + Long.toHexString(offsetRegistro).toUpperCase(Locale.ROOT)
                 + ") del .fs, " + DistribucionMetadatos.TAMANO_REGISTRO_FCB + " bytes");
         mostrarEstadoApertura(fcb);
+        if (fcb.esArchivo()) {
+            mostrarMapaBloques(fcb);
+        }
+    }
+
+    /**
+     * Bloques del archivo en orden de lectura, con su offset real en el .fs.
+     * Se puede comprobar abriendo el .fs en un editor hexadecimal o con
+     * viewFCB -x, que vuelca el contenido de cada bloque.
+     */
+    private List<BloqueAsignado> mostrarMapaBloques(FCB fcb) throws IOException {
+        List<BloqueAsignado> mapa = servicioContenido.obtenerMapaBloques(fcb.getId());
+        imprimirAtributo("Asignacion", servicioContenido.getEstrategia()
+                + " (bloques de " + servicioContenido.getTamanoBloque() + " bytes)");
+        if (mapa.isEmpty()) {
+            imprimirAtributo("Bloques", "ninguno (archivo vacio)");
+            return mapa;
+        }
+        imprimirAtributo("Bloques", String.valueOf(mapa.size()));
+        System.out.println(String.format("    %-3s %-8s %-10s %-12s %-10s %s",
+                "#", "BLOQUE", "ROL", "OFFSET", "HEX", "CONTENIDO"));
+        int numero = 0;
+        for (BloqueAsignado b : mapa) {
+            String contenido;
+            switch (b.getRol()) {
+                case INDICE:
+                    contenido = "lista de " + (mapa.size() - 1) + " bloques de datos";
+                    break;
+                case ENLAZADO:
+                    contenido = b.getBytesArchivo() + " bytes, siguiente -> "
+                            + (b.getSiguiente() < 0 ? "fin" : String.valueOf(b.getSiguiente()));
+                    break;
+                default:
+                    contenido = b.getBytesArchivo() + " bytes";
+            }
+            System.out.println(String.format("    %-3d %-8d %-10s %-12d %-10s %s",
+                    numero++, b.getIndice(), b.getRol(), b.getOffset(),
+                    "0x" + Long.toHexString(b.getOffset()).toUpperCase(Locale.ROOT),
+                    contenido));
+        }
+        return mapa;
     }
 
     /**
