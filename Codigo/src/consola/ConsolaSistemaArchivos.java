@@ -229,7 +229,7 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         System.out.println("  useradd usuario grupo  Crear usuario y su HOME (solo root)");
         System.out.println("  su usuario       Cambiar de usuario con contrasena");
         System.out.println("  passwd [usuario] Cambiar contrasena propia o restablecer otra como root");
-        System.out.println("  chmod modo ruta  Cambiar permisos (propietario o root)");
+        System.out.println("  chmod modo ruta  Cambiar permisos: 75 (dueno, grupo) o 640");
         System.out.println("  chown usuario ruta Cambiar propietario (solo root)");
         System.out.println("  chgrp grupo ruta Cambiar grupo (root o propietario autorizado)");
         System.out.println("  cd ruta          Cambiar de directorio (/, ., .., rutas absolutas o relativas)");
@@ -919,12 +919,12 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                 + servicioRutas.obtenerRutaAbsoluta(movido.getId()));
     }
 
-    /** Sintaxis: chmod 640 ruta. El modo siempre es octal de tres digitos. */
+    /** Sintaxis: chmod 75 ruta (dueno y grupo) o chmod 640 ruta (incluye otros). */
     private void cambiarPermisos(String argumento) throws IOException {
         exigirDiscoMontado();
         String[] partes = argumento.trim().split("\\s+", 2);
         if (partes.length != 2 || partes[1].isBlank()) {
-            System.out.println("Uso: chmod modo ruta (ejemplo: chmod 640 archivo.txt)");
+            System.out.println("Uso: chmod modo ruta (ejemplo: chmod 75 archivo.txt o chmod 640 archivo.txt)");
             return;
         }
         FCB objetivo = servicioRutas.resolver(partes[1], sesion.getDirectorioActual());
