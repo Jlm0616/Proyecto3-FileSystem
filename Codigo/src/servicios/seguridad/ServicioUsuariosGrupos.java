@@ -59,11 +59,38 @@ public final class ServicioUsuariosGrupos {
         }
     }
 
+    /** Limite del nombre completo en el registro binario del usuario. */
+    public static final int MAX_BYTES_NOMBRE_COMPLETO = 96;
+
+    /** Variante sin nombre completo: se usa el nombre de usuario. */
     public Usuario crearUsuario(String nombre, String nombreGrupo,
             char[] contrasena, Usuario actor) throws IOException {
+        return crearUsuario(nombre, nombreGrupo, nombre, contrasena, actor);
+    }
+
+    /**
+     * Valida el nombre completo antes de pedir la contrasena.
+     * Admite espacios y tildes; no puede estar vacio ni exceder el registro.
+     */
+    public static String validarNombreCompleto(String nombreCompleto) {
+        if (nombreCompleto == null || nombreCompleto.isBlank()) {
+            throw new IllegalArgumentException("El nombre completo no puede estar vacio.");
+        }
+        String limpio = nombreCompleto.trim().replaceAll("\\s+", " ");
+        if (limpio.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                > MAX_BYTES_NOMBRE_COMPLETO) {
+            throw new IllegalArgumentException("El nombre completo es demasiado largo (maximo "
+                    + MAX_BYTES_NOMBRE_COMPLETO + " bytes).");
+        }
+        return limpio;
+    }
+
+    public Usuario crearUsuario(String nombre, String nombreGrupo,
+            String nombreCompleto, char[] contrasena, Usuario actor) throws IOException {
         exigirAdministrador(actor);
         validarNombre(nombre);
         validarNombre(nombreGrupo);
+        String completo = validarNombreCompleto(nombreCompleto);
         if (contrasena == null || contrasena.length == 0) {
             throw new IllegalArgumentException("La contrasena no puede estar vacia.");
         }
@@ -77,7 +104,7 @@ public final class ServicioUsuariosGrupos {
             try {
                 sal = SeguridadContrasenas.generarSal();
                 hash = SeguridadContrasenas.generarHash(contrasena, sal);
-                Usuario nuevo = new Usuario((int) libre, nombre, nombre,
+                Usuario nuevo = new Usuario((int) libre, nombre, completo,
                         grupo.getId(), hash, sal, "/user/" + nombre, false);
 
                 // El HOME se crea primero. Si guardarUsuario falla,

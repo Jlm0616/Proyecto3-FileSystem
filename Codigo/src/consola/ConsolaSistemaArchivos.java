@@ -50,6 +50,9 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
     /** Identifica a esta terminal dentro de la tabla de archivos abiertos. */
     private final int idSesion;
 
+    /** Evita repetir el aviso de contrasena visible en cada solicitud. */
+    private boolean avisoContrasenaVisibleMostrado;
+
     /** Lineas por pagina del comando less. */
     private static final int LINEAS_POR_PAGINA = 20;
 
@@ -112,6 +115,7 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                             montar(Path.of(argumento));
                         }
                         break;
+                    case "infofs":
                     case "info":
                         mostrarInformacion();
                         break;
@@ -177,6 +181,10 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                     case "write":
                         escribirContenido(argumento);
                         break;
+                    case "clear":
+                    case "cls":
+                        limpiarPantalla();
+                        break;
                     case "exit":
                     case "salir":
                         System.out.println("Sistema cerrado.");
@@ -217,33 +225,37 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
 
     private void mostrarAyuda() {
         System.out.println("Comandos disponibles:");
-        System.out.println("  format           Crear un disco virtual nuevo (interactivo)");
-        System.out.println("  mount archivo.fs Montar un disco existente");
-        System.out.println("  info             Ver informacion del disco montado");
-        System.out.println("  pwd              Mostrar directorio actual");
-        System.out.println("  whoami           Mostrar el usuario de la sesion");
-        System.out.println("  groupadd nombre  Crear un grupo (solo root)");
-        System.out.println("  useradd usuario grupo  Crear usuario y su HOME (solo root)");
-        System.out.println("  su usuario       Cambiar de usuario con contrasena");
-        System.out.println("  passwd [usuario] Cambiar contrasena propia o restablecer otra como root");
-        System.out.println("  chmod modo ruta  Cambiar permisos (propietario o root)");
-        System.out.println("  chown usuario ruta Cambiar propietario (solo root)");
-        System.out.println("  chgrp grupo ruta Cambiar grupo (root o propietario autorizado)");
-        System.out.println("  cd ruta          Cambiar de directorio (/, ., .., rutas absolutas o relativas)");
-        System.out.println("  ls [ruta]        Listar contenido del directorio actual o indicado");
-        System.out.println("  ls -R [ruta]     Listar directorios recursivamente");
-        System.out.println("  mkdir ruta       Crear un directorio (el padre debe existir)");
-        System.out.println("  touch ruta       Crear un archivo vacio");
-        System.out.println("  rm ruta          Borrar archivo o directorio vacio");
-        System.out.println("  rm -R ruta       Borrar directorio y contenido recursivamente");
-        System.out.println("  mv origen destino Mover o renombrar una entrada");
-        System.out.println("  cat ruta         Mostrar el contenido de un archivo");
-        System.out.println("  less ruta        Ver un archivo por paginas (q para salir)");
-        System.out.println("  viewFilesOpen    Ver la tabla de archivos abiertos");
-        System.out.println("  write ruta texto Reemplazar contenido (comando provisional)");
-        System.out.println("  help             Mostrar esta ayuda");
-        System.out.println("  exit             Salir y cerrar el disco");
-        System.out.println("Otros comandos de archivos y usuarios se agregaran posteriormente.");
+        System.out.println(" Disco");
+        System.out.println("  format                 Crear un disco virtual nuevo (interactivo)");
+        System.out.println("  mount archivo.fs       Montar un disco existente");
+        System.out.println("  infoFS                 Tamano, espacio utilizado/disponible y estructuras");
+        System.out.println("  viewFilesOpen          Ver la tabla de archivos abiertos");
+        System.out.println(" Usuarios y grupos");
+        System.out.println("  useradd usuario [grupo] Crear usuario (pide nombre completo y contrasena)");
+        System.out.println("  groupadd nombre        Crear un grupo (solo root)");
+        System.out.println("  passwd [usuario]       Cambiar contrasena propia o de otro (root)");
+        System.out.println("  su [usuario]           Cambiar de usuario (sin usuario: root)");
+        System.out.println("  whoami                 Mostrar usuario y nombre completo");
+        System.out.println(" Directorios");
+        System.out.println("  pwd                    Mostrar directorio actual");
+        System.out.println("  cd ruta                Cambiar de directorio (/, .., absolutas o relativas)");
+        System.out.println("  ls [-R] [ruta]         Listar contenido (-R recursivo)");
+        System.out.println("  mkdir ruta [ruta2 ...] Crear uno o varios directorios");
+        System.out.println(" Archivos");
+        System.out.println("  touch ruta             Crear un archivo vacio");
+        System.out.println("  cat ruta               Mostrar el contenido (abre y cierra el archivo)");
+        System.out.println("  less ruta              Ver por paginas (q para salir y cerrar)");
+        System.out.println("  write ruta texto       Reemplazar contenido (provisional hasta note)");
+        System.out.println("  mv origen destino      Mover o renombrar");
+        System.out.println("  rm [-R] ruta           Borrar archivo o directorio (-R recursivo)");
+        System.out.println(" Permisos");
+        System.out.println("  chmod modo ruta        Permisos: 75 (dueno, grupo) o 640 (con otros)");
+        System.out.println("  chown usuario ruta     Cambiar propietario (solo root)");
+        System.out.println("  chgrp grupo ruta       Cambiar grupo (root o propietario)");
+        System.out.println(" Terminal");
+        System.out.println("  clear                  Limpiar la pantalla");
+        System.out.println("  help                   Mostrar esta ayuda");
+        System.out.println("  exit                   Salir y cerrar el disco");
     }
 
     private void formatearInteractivo() throws IOException {
@@ -354,6 +366,15 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                     + sesion.getUsuarioActual().getNombreUsuario());
 
             // Entradas de terminales que terminaron sin cerrar sus archivos.
+            // Registrar el montaje (fecha y contador) en el encabezado de metadatos.
+            try {
+                montaje.getGestorMetadatos().registrarMontaje(
+                        montaje.getDirectorioRaiz().getFechaCreacion());
+            } catch (IOException | RuntimeException e) {
+                System.out.println("Aviso: no se pudo registrar el montaje: "
+                        + e.getMessage());
+            }
+
             try {
                 int huerfanas = tablaAbiertos.limpiarHuerfanas();
                 if (huerfanas > 0) {
@@ -385,7 +406,9 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
             System.out.println("Uso: whoami");
             return;
         }
-        System.out.println(sesion.getUsuarioActual().getNombreUsuario());
+        var usuario = sesion.getUsuarioActual();
+        System.out.println("username: " + usuario.getNombreUsuario());
+        System.out.println("Full name: " + usuario.getNombreCompleto());
     }
 
     /** Crea un grupo y lo escribe en la tabla binaria del disco. */
@@ -402,46 +425,70 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                 + " (GID=" + grupo.getId() + ")");
     }
 
-    /** Crea usuario persistente con grupo existente y HOME privado. */
+    /**
+     * useradd usuario [grupo]
+     * Pide nombre completo, contrasena y confirmacion. Si no se indica grupo,
+     * se usa (y si hace falta se crea) un grupo con el mismo nombre del usuario.
+     */
     private void crearUsuario(String argumento) throws IOException {
         exigirDiscoMontado();
         String[] partes = argumento.trim().split("\\s+");
-        if (argumento.isBlank() || partes.length != 2) {
-            System.out.println("Uso: useradd usuario grupo");
+        if (argumento.isBlank() || partes.length > 2) {
+            System.out.println("Uso: useradd usuario [grupo]");
             return;
         }
         if (!sesion.getUsuarioActual().esAdministrador()) {
             throw new IOException("Solo root puede crear usuarios.");
         }
-        // Verificar permisos, nombre, duplicados, grupo y HOME ANTES de pedir clave.
-        servicioUsuariosGrupos.validarNuevoUsuario(
-                partes[0], partes[1], sesion.getUsuarioActual());
+        String nombre = partes[0];
+        boolean grupoIndicado = partes.length == 2;
+        String nombreGrupo = grupoIndicado ? partes[1] : nombre;
+        boolean crearGrupoPropio = !grupoIndicado
+                && servicioUsuariosGrupos.buscarGrupo(nombreGrupo) == null;
 
-        char[] clave = solicitarContrasena("Contrasena del usuario nuevo: ");
+        // Verificar permisos, nombre, duplicados, grupo y HOME ANTES de pedir datos.
+        // Si el grupo propio aun no existe, se valida el resto con el grupo root.
+        servicioUsuariosGrupos.validarNuevoUsuario(nombre,
+                crearGrupoPropio ? "root" : nombreGrupo, sesion.getUsuarioActual());
+
+        String nombreCompleto = ServicioUsuariosGrupos.validarNombreCompleto(
+                solicitarTexto("Nombre completo: "));
+
+        char[] clave = solicitarContrasena("Contrasena: ");
         char[] repetir = null;
         try {
-            repetir = solicitarContrasena("Repita la contrasena: ");
+            repetir = solicitarContrasena("Confirme la contrasena: ");
             if (clave.length == 0 || !Arrays.equals(clave, repetir)) {
                 throw new IllegalArgumentException(
                         "Las contrasenas no coinciden o estan vacias.");
             }
-            var usuario = servicioUsuariosGrupos.crearUsuario(
-                    partes[0], partes[1], clave, sesion.getUsuarioActual());
+            if (crearGrupoPropio) {
+                var grupo = servicioUsuariosGrupos.crearGrupo(
+                        nombreGrupo, sesion.getUsuarioActual());
+                System.out.println("Grupo creado: " + grupo.getNombre()
+                        + " (GID=" + grupo.getId() + ")");
+            }
+            var usuario = servicioUsuariosGrupos.crearUsuario(nombre, nombreGrupo,
+                    nombreCompleto, clave, sesion.getUsuarioActual());
             System.out.println("Usuario creado: " + usuario.getNombreUsuario()
-                    + " (UID=" + usuario.getId() + ", HOME="
-                    + usuario.getDirectorioHome() + ")");
+                    + " - " + usuario.getNombreCompleto()
+                    + " (UID=" + usuario.getId() + ", grupo=" + nombreGrupo
+                    + ", HOME=" + usuario.getDirectorioHome() + ")");
         } finally {
             Arrays.fill(clave, '\0');
             if (repetir != null) Arrays.fill(repetir, '\0');
         }
     }
 
-    /** Autentica usuario y cambia la sesion a su HOME. */
+    /**
+     * su [usuario]: autentica y cambia la sesion al HOME del usuario.
+     * Sin argumento se cambia a root, como en Linux.
+     */
     private void cambiarUsuario(String argumento) throws IOException {
         exigirDiscoMontado();
-        String nombre = argumento.trim();
-        if (nombre.isEmpty() || nombre.contains(" ")) {
-            System.out.println("Uso: su usuario");
+        String nombre = argumento.trim().isEmpty() ? "root" : argumento.trim();
+        if (nombre.contains(" ")) {
+            System.out.println("Uso: su [usuario]");
             return;
         }
         char[] clave = solicitarContrasena("Contrasena: ");
@@ -569,14 +616,37 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         }
     }
 
-    /** Crea un directorio persistente a partir de una ruta absoluta o relativa. */
-    private void crearDirectorio(String ruta) throws IOException {
+    /**
+     * mkdir ruta1 [ruta2 ...]: crea uno o varios directorios.
+     * Un error en un nombre se informa y no detiene a los demas.
+     */
+    private void crearDirectorio(String argumento) throws IOException {
         exigirDiscoMontado();
-        if (ruta.isBlank()) {
-            System.out.println("Uso: mkdir ruta");
+        if (argumento.isBlank()) {
+            System.out.println("Uso: mkdir ruta [ruta2 ruta3 ...]");
             return;
         }
 
+        String[] rutas = argumento.trim().split("\\s+");
+        if (rutas.length == 1) {
+            crearUnDirectorio(rutas[0]);
+            return;
+        }
+
+        int creados = 0;
+        for (String ruta : rutas) {
+            try {
+                crearUnDirectorio(ruta);
+                creados++;
+            } catch (IOException | IllegalArgumentException | IllegalStateException e) {
+                System.out.println("ERROR (" + ruta + "): " + e.getMessage());
+            }
+        }
+        System.out.println("Directorios creados: " + creados + " de " + rutas.length);
+    }
+
+    /** Crea un directorio persistente a partir de una ruta absoluta o relativa. */
+    private void crearUnDirectorio(String ruta) throws IOException {
         // Se admite una barra final, por ejemplo mkdir documentos/.
         String normalizada = ruta.trim();
         while (normalizada.endsWith("/") && normalizada.length() > 1) {
@@ -867,12 +937,12 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                 + servicioRutas.obtenerRutaAbsoluta(movido.getId()));
     }
 
-    /** Sintaxis: chmod 640 ruta. El modo siempre es octal de tres digitos. */
+    /** Sintaxis: chmod 75 ruta (dueno y grupo) o chmod 640 ruta (incluye otros). */
     private void cambiarPermisos(String argumento) throws IOException {
         exigirDiscoMontado();
         String[] partes = argumento.trim().split("\\s+", 2);
         if (partes.length != 2 || partes[1].isBlank()) {
-            System.out.println("Uso: chmod modo ruta (ejemplo: chmod 640 archivo.txt)");
+            System.out.println("Uso: chmod modo ruta (ejemplo: chmod 75 archivo.txt o chmod 640 archivo.txt)");
             return;
         }
         FCB objetivo = servicioRutas.resolver(partes[1], sesion.getDirectorioActual());
@@ -932,6 +1002,16 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         return padre;
     }
 
+    /**
+     * clear: limpia la pantalla con la secuencia ANSI ESC[H ESC[2J.
+     * Funciona en Windows Terminal, PowerShell, Linux y en la GUI del proyecto
+     * (VentanaTerminal reconoce la secuencia). No requiere disco montado.
+     */
+    private void limpiarPantalla() {
+        System.out.print("\u001b[H\u001b[2J");
+        System.out.flush();
+    }
+
     private void exigirDiscoMontado() {
         if (montaje == null || servicioRutas == null || servicioDirectorios == null
                 || servicioEntradas == null || servicioContenido == null
@@ -942,25 +1022,113 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         }
     }
 
+    /**
+     * infoFS (alias info): tamano, espacio utilizado y disponible, mas el
+     * estado de cada estructura del volumen.
+     *
+     * Disponible = bloques libres x tamano de bloque.
+     * Utilizado  = tamano del disco - disponible (incluye MBR, superbloque,
+     *              bitmap, tablas de metadatos y bloques ocupados).
+     *
+     * Las lineas "Tamano del disco", "Bloques ocupados", etc. conservan su
+     * formato porque la GUI las lee para su barra de estado.
+     */
     private void mostrarInformacion() throws IOException {
         if (montaje == null) {
             System.out.println("No hay ningun disco montado.");
             return;
         }
         var superbloque = montaje.getDisco().getSuperbloque();
-        System.out.println("Archivo: " + montaje.getDisco().getRuta());
-        System.out.println("File System: " + superbloque.getNombreFileSystem());
-        System.out.println("Tamano del disco: " + superbloque.getTamanoDiscoBytes()
-                + " bytes");
-        System.out.println("Tamano del bloque: " + superbloque.getTamanoBloqueBytes()
-                + " bytes");
+        var espacio = montaje.getGestorEspacioLibre();
+        var metadatos = montaje.getGestorMetadatos();
+        var distribucion = metadatos.getDistribucion();
+
+        long tamanoDisco = superbloque.getTamanoDiscoBytes();
+        int tamanoBloque = superbloque.getTamanoBloqueBytes();
+        long ocupados = espacio.contarBloquesOcupados();
+        long libres = espacio.contarBloquesLibres();
+        long disponible = libres * tamanoBloque;
+        long utilizado = tamanoDisco - disponible;
+        long bytesMetadatos = superbloque.getInicioDatos();
+
+        System.out.println("Nombre del FileSystem: " + superbloque.getNombreFileSystem());
+        System.out.println("Archivo: " + montaje.getDisco().getRuta().toAbsolutePath());
+        System.out.println("Tamano: " + formatoTamano(tamanoDisco));
+        System.out.println(String.format(Locale.ROOT, "Espacio utilizado: %s - %.1f %%",
+                formatoTamano(utilizado), utilizado * 100.0 / tamanoDisco));
+        System.out.println("Disponible: " + formatoTamano(disponible));
+        System.out.println();
+
+        System.out.println("--- Volumen ---");
+        System.out.println("Tamano del disco: " + tamanoDisco + " bytes");
+        System.out.println("Tamano del bloque: " + tamanoBloque + " bytes");
         System.out.println("Estrategia: " + superbloque.getEstrategiaAsignacion());
         System.out.println("Bloques de datos: " + superbloque.getCantidadBloquesDatos());
-        System.out.println("Bloques ocupados: "
-                + montaje.getGestorEspacioLibre().contarBloquesOcupados());
-        System.out.println("Bloques libres: "
-                + montaje.getGestorEspacioLibre().contarBloquesLibres());
+        System.out.println("Bloques ocupados: " + ocupados);
+        System.out.println("Bloques libres: " + libres);
+        System.out.println("Metadatos (MBR, superbloque, bitmap, tablas): "
+                + formatoTamano(bytesMetadatos));
+
+        System.out.println("--- Estructuras ---");
+        long capacidadFCB = distribucion.getCantidadFCB();
+        long fcbUsados = 0;
+        for (long i = 0; i < capacidadFCB; i++) {
+            if (montaje.getGestorFCB().leerFCB(i) != null) {
+                fcbUsados++;
+            }
+        }
+        System.out.println("FCB (archivos y directorios): " + fcbUsados + " usados, "
+                + (capacidadFCB - fcbUsados) + " libres de " + capacidadFCB);
+
+        long capacidadUsuarios = distribucion.getCantidadUsuarios();
+        long usuarios = 0;
+        for (long i = 0; i < capacidadUsuarios; i++) {
+            if (metadatos.leerUsuario(i) != null) {
+                usuarios++;
+            }
+        }
+        System.out.println("Usuarios: " + usuarios + " de " + capacidadUsuarios);
+
+        long capacidadGrupos = distribucion.getCantidadGrupos();
+        long grupos = 0;
+        for (long i = 0; i < capacidadGrupos; i++) {
+            if (metadatos.leerGrupo(i) != null) {
+                grupos++;
+            }
+        }
+        System.out.println("Grupos: " + grupos + " de " + capacidadGrupos);
+        if (tablaAbiertos != null) {
+            System.out.println("Archivos abiertos: " + tablaAbiertos.contar()
+                    + " de " + tablaAbiertos.getCapacidad());
+        }
+
+        System.out.println("--- Uso ---");
+        var encabezado = metadatos.leerEncabezado();
+        SimpleDateFormat formato = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+        if (encabezado == null) {
+            System.out.println("Formateado: (desconocido)");
+        } else {
+            System.out.println("Formateado: "
+                    + formato.format(new Date(encabezado.getFechaFormateo())));
+            System.out.println("Ultimo montaje: "
+                    + (encabezado.getFechaUltimoMontaje() == 0 ? "(nunca)"
+                    : formato.format(new Date(encabezado.getFechaUltimoMontaje())))
+                    + " (montajes: " + encabezado.getCantidadMontajes() + ")");
+        }
         System.out.println("HOME root: " + montaje.getRoot().getDirectorioHome());
+    }
+
+    /** "1.25 MB (1310720 bytes)"; usa KB o B para tamanos pequenos. */
+    private static String formatoTamano(long bytes) {
+        String legible;
+        if (bytes >= 1024L * 1024) {
+            legible = String.format(Locale.ROOT, "%.2f MB", bytes / (1024.0 * 1024));
+        } else if (bytes >= 1024) {
+            legible = String.format(Locale.ROOT, "%.2f KB", bytes / 1024.0);
+        } else {
+            legible = bytes + " B";
+        }
+        return legible + " (" + bytes + " bytes)";
     }
 
     private String solicitarTexto(String mensaje) {
@@ -981,7 +1149,12 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
             }
             return clave;
         }
-        System.out.println("Aviso: esta consola ocultara la contrasena.");
+        // Sin consola real (NetBeans, GUI, entrada redirigida) no se puede
+        // ocultar lo que se escribe. Se avisa una sola vez por sesion.
+        if (!avisoContrasenaVisibleMostrado) {
+            System.out.println("Aviso: esta terminal no puede ocultar las contrasenas.");
+            avisoContrasenaVisibleMostrado = true;
+        }
         return solicitarTexto(mensaje).toCharArray();
     }
 

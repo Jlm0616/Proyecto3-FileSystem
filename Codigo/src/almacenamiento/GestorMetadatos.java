@@ -1,9 +1,12 @@
 package almacenamiento;
 
+import almacenamiento.serializacion.SerializadorEncabezadoMetadatos;
 import almacenamiento.serializacion.SerializadorGrupo;
 import almacenamiento.serializacion.SerializadorUsuario;
 import java.io.IOException;
+import java.nio.channels.FileLock;
 import modelo.disco.DistribucionMetadatos;
+import modelo.disco.EncabezadoMetadatos;
 import modelo.seguridad.Grupo;
 import modelo.seguridad.Usuario;
 
@@ -84,6 +87,49 @@ public final class GestorMetadatos {
             byte[] registro = disco.leer(offset, SerializadorUsuario.TAMANO);
             return estaVacio(registro)
                     ? null : SerializadorUsuario.deserializar(registro);
+        }
+    }
+
+    /** Escribe el encabezado de la region de metadatos. */
+    public void guardarEncabezado(EncabezadoMetadatos encabezado) throws IOException {
+        byte[] registro = SerializadorEncabezadoMetadatos.serializar(encabezado);
+        synchronized (disco) {
+            disco.escribir(distribucion.getInicioEncabezado(), registro);
+        }
+    }
+
+    /**
+     * Suma un montaje y guarda su fecha. Usa un candado sobre el encabezado
+     * porque varias terminales pueden montar el mismo disco a la vez.
+     *
+     * @param fechaFormateoRespaldo fecha a usar si el disco no tenia
+     *        encabezado (discos formateados antes de existir este registro).
+     */
+    public EncabezadoMetadatos registrarMontaje(long fechaFormateoRespaldo)
+            throws IOException {
+        long inicio = distribucion.getInicioEncabezado();
+        synchronized (disco) {
+            try (FileLock candado = disco.bloquearRegion(
+                    inicio, SerializadorEncabezadoMetadatos.TAMANO)) {
+                EncabezadoMetadatos actual = leerEncabezado();
+                if (actual == null) {
+                    actual = EncabezadoMetadatos.nuevo(fechaFormateoRespaldo > 0
+                            ? fechaFormateoRespaldo : System.currentTimeMillis());
+                }
+                EncabezadoMetadatos actualizado =
+                        actual.conMontaje(System.currentTimeMillis());
+                guardarEncabezado(actualizado);
+                return actualizado;
+            }
+        }
+    }
+
+    /** Devuelve null si el disco no tiene un encabezado valido. */
+    public EncabezadoMetadatos leerEncabezado() throws IOException {
+        synchronized (disco) {
+            return SerializadorEncabezadoMetadatos.deserializar(disco.leer(
+                    distribucion.getInicioEncabezado(),
+                    SerializadorEncabezadoMetadatos.TAMANO));
         }
     }
 

@@ -24,12 +24,20 @@ public final class ServicioAtributosFCB {
         this.usuariosGrupos = usuariosGrupos;
     }
 
-    /** Recibe exclusivamente tres digitos octales (ejemplo: 640, 755). */
+    /**
+     * Modo octal de dos o tres digitos (4 = leer, 2 = escribir, 1 = ejecutar):
+     *  - Dos digitos, como pide el enunciado: dueno y grupo (ej. 75).
+     *    Los permisos de "otros" quedan en 0.
+     *  - Tres digitos: dueno, grupo y otros (ej. 640, 755).
+     */
     public FCB chmod(int idFCB, String modo, Usuario actor) throws IOException {
-        if (modo == null || !modo.matches("[0-7]{3}")) {
-            throw new IllegalArgumentException("Modo invalido. Use tres digitos entre 0 y 7 (ejemplo: 640).");
+        if (modo == null || !modo.matches("[0-7]{2,3}")) {
+            throw new IllegalArgumentException("Modo invalido. Use dos digitos entre 0 y 7 "
+                    + "para dueno y grupo (ejemplo: 75) o tres para incluir otros (ejemplo: 640).");
         }
-        int permisos = Integer.parseInt(modo, 8);
+        int permisos = modo.length() == 2
+                ? Integer.parseInt(modo + "0", 8)
+                : Integer.parseInt(modo, 8);
         synchronized (disco) {
             FCB actual = obtenerExistente(idFCB);
             exigirPropietarioORoot(actual, actor);

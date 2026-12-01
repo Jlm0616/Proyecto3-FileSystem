@@ -57,6 +57,10 @@ public final class VentanaTerminal extends JFrame {
     private int inicioLinea;
     private boolean procesandoContrasena;
 
+    /** Secuencia de escape ANSI en curso (ej. ESC[2J que envia clear). */
+    private final StringBuilder secuenciaEscape = new StringBuilder();
+    private boolean leyendoEscape;
+
     public VentanaTerminal(String discoInicial) {
         super("myFileSystem - Sistema de Archivos Virtual");
 
@@ -154,7 +158,7 @@ public final class VentanaTerminal extends JFrame {
         JButton limpiar = TemaJarvis.boton("LIMPIAR");
 
         ayuda.addActionListener(evento -> comandos.comandoRapido("help"));
-        info.addActionListener(evento -> comandos.comandoRapido("info"));
+        info.addActionListener(evento -> comandos.comandoRapido("infoFS"));
         verDisco.addActionListener(evento -> abrirVisorDisco());
         limpiar.addActionListener(evento -> limpiarTerminal());
 
@@ -258,6 +262,24 @@ public final class VentanaTerminal extends JFrame {
     private void recibir(String fragmento) {
         for (int i = 0; i < fragmento.length(); i++) {
             char caracter = fragmento.charAt(i);
+
+            // Secuencias ANSI: no se muestran. ESC[2J (clear) limpia el panel.
+            // Se acumulan por si llegan partidas entre dos fragmentos.
+            if (caracter == '\u001b') {
+                leyendoEscape = true;
+                secuenciaEscape.setLength(0);
+                continue;
+            }
+            if (leyendoEscape) {
+                secuenciaEscape.append(caracter);
+                if (Character.isLetter(caracter)) {
+                    leyendoEscape = false;
+                    if (caracter == 'J') {
+                        limpiarTerminal();
+                    }
+                }
+                continue;
+            }
 
             if (caracter == '\r') {
                 continue;
