@@ -436,12 +436,15 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         }
     }
 
-    /** Autentica usuario y cambia la sesion a su HOME. */
+    /**
+     * su [usuario]: autentica y cambia la sesion al HOME del usuario.
+     * Sin argumento se cambia a root, como en Linux.
+     */
     private void cambiarUsuario(String argumento) throws IOException {
         exigirDiscoMontado();
-        String nombre = argumento.trim();
-        if (nombre.isEmpty() || nombre.contains(" ")) {
-            System.out.println("Uso: su usuario");
+        String nombre = argumento.trim().isEmpty() ? "root" : argumento.trim();
+        if (nombre.contains(" ")) {
+            System.out.println("Uso: su [usuario]");
             return;
         }
         char[] clave = solicitarContrasena("Contrasena: ");
