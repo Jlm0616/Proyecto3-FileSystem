@@ -115,6 +115,7 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                             montar(Path.of(argumento));
                         }
                         break;
+                    case "infofs":
                     case "info":
                         mostrarInformacion();
                         break;
@@ -1017,25 +1018,113 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         }
     }
 
+    /**
+     * infoFS (alias info): tamano, espacio utilizado y disponible, mas el
+     * estado de cada estructura del volumen.
+     *
+     * Disponible = bloques libres x tamano de bloque.
+     * Utilizado  = tamano del disco - disponible (incluye MBR, superbloque,
+     *              bitmap, tablas de metadatos y bloques ocupados).
+     *
+     * Las lineas "Tamano del disco", "Bloques ocupados", etc. conservan su
+     * formato porque la GUI las lee para su barra de estado.
+     */
     private void mostrarInformacion() throws IOException {
         if (montaje == null) {
             System.out.println("No hay ningun disco montado.");
             return;
         }
         var superbloque = montaje.getDisco().getSuperbloque();
-        System.out.println("Archivo: " + montaje.getDisco().getRuta());
-        System.out.println("File System: " + superbloque.getNombreFileSystem());
-        System.out.println("Tamano del disco: " + superbloque.getTamanoDiscoBytes()
-                + " bytes");
-        System.out.println("Tamano del bloque: " + superbloque.getTamanoBloqueBytes()
-                + " bytes");
+        var espacio = montaje.getGestorEspacioLibre();
+        var metadatos = montaje.getGestorMetadatos();
+        var distribucion = metadatos.getDistribucion();
+
+        long tamanoDisco = superbloque.getTamanoDiscoBytes();
+        int tamanoBloque = superbloque.getTamanoBloqueBytes();
+        long ocupados = espacio.contarBloquesOcupados();
+        long libres = espacio.contarBloquesLibres();
+        long disponible = libres * tamanoBloque;
+        long utilizado = tamanoDisco - disponible;
+        long bytesMetadatos = superbloque.getInicioDatos();
+
+        System.out.println("Nombre del FileSystem: " + superbloque.getNombreFileSystem());
+        System.out.println("Archivo: " + montaje.getDisco().getRuta().toAbsolutePath());
+        System.out.println("Tamano: " + formatoTamano(tamanoDisco));
+        System.out.println(String.format(Locale.ROOT, "Espacio utilizado: %s - %.1f %%",
+                formatoTamano(utilizado), utilizado * 100.0 / tamanoDisco));
+        System.out.println("Disponible: " + formatoTamano(disponible));
+        System.out.println();
+
+        System.out.println("--- Volumen ---");
+        System.out.println("Tamano del disco: " + tamanoDisco + " bytes");
+        System.out.println("Tamano del bloque: " + tamanoBloque + " bytes");
         System.out.println("Estrategia: " + superbloque.getEstrategiaAsignacion());
         System.out.println("Bloques de datos: " + superbloque.getCantidadBloquesDatos());
-        System.out.println("Bloques ocupados: "
-                + montaje.getGestorEspacioLibre().contarBloquesOcupados());
-        System.out.println("Bloques libres: "
-                + montaje.getGestorEspacioLibre().contarBloquesLibres());
+        System.out.println("Bloques ocupados: " + ocupados);
+        System.out.println("Bloques libres: " + libres);
+        System.out.println("Metadatos (MBR, superbloque, bitmap, tablas): "
+                + formatoTamano(bytesMetadatos));
+
+        System.out.println("--- Estructuras ---");
+        long capacidadFCB = distribucion.getCantidadFCB();
+        long fcbUsados = 0;
+        for (long i = 0; i < capacidadFCB; i++) {
+            if (montaje.getGestorFCB().leerFCB(i) != null) {
+                fcbUsados++;
+            }
+        }
+        System.out.println("FCB (archivos y directorios): " + fcbUsados + " usados, "
+                + (capacidadFCB - fcbUsados) + " libres de " + capacidadFCB);
+
+        long capacidadUsuarios = distribucion.getCantidadUsuarios();
+        long usuarios = 0;
+        for (long i = 0; i < capacidadUsuarios; i++) {
+            if (metadatos.leerUsuario(i) != null) {
+                usuarios++;
+            }
+        }
+        System.out.println("Usuarios: " + usuarios + " de " + capacidadUsuarios);
+
+        long capacidadGrupos = distribucion.getCantidadGrupos();
+        long grupos = 0;
+        for (long i = 0; i < capacidadGrupos; i++) {
+            if (metadatos.leerGrupo(i) != null) {
+                grupos++;
+            }
+        }
+        System.out.println("Grupos: " + grupos + " de " + capacidadGrupos);
+        if (tablaAbiertos != null) {
+            System.out.println("Archivos abiertos: " + tablaAbiertos.contar()
+                    + " de " + tablaAbiertos.getCapacidad());
+        }
+
+        System.out.println("--- Uso ---");
+        var encabezado = metadatos.leerEncabezado();
+        SimpleDateFormat formato = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+        if (encabezado == null) {
+            System.out.println("Formateado: (desconocido)");
+        } else {
+            System.out.println("Formateado: "
+                    + formato.format(new Date(encabezado.getFechaFormateo())));
+            System.out.println("Ultimo montaje: "
+                    + (encabezado.getFechaUltimoMontaje() == 0 ? "(nunca)"
+                    : formato.format(new Date(encabezado.getFechaUltimoMontaje())))
+                    + " (montajes: " + encabezado.getCantidadMontajes() + ")");
+        }
         System.out.println("HOME root: " + montaje.getRoot().getDirectorioHome());
+    }
+
+    /** "1.25 MB (1310720 bytes)"; usa KB o B para tamanos pequenos. */
+    private static String formatoTamano(long bytes) {
+        String legible;
+        if (bytes >= 1024L * 1024) {
+            legible = String.format(Locale.ROOT, "%.2f MB", bytes / (1024.0 * 1024));
+        } else if (bytes >= 1024) {
+            legible = String.format(Locale.ROOT, "%.2f KB", bytes / 1024.0);
+        } else {
+            legible = bytes + " B";
+        }
+        return legible + " (" + bytes + " bytes)";
     }
 
     private String solicitarTexto(String mensaje) {

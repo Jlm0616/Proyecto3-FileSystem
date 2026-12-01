@@ -158,7 +158,7 @@ public final class VentanaTerminal extends JFrame {
         JButton limpiar = TemaJarvis.boton("LIMPIAR");
 
         ayuda.addActionListener(evento -> comandos.comandoRapido("help"));
-        info.addActionListener(evento -> comandos.comandoRapido("info"));
+        info.addActionListener(evento -> comandos.comandoRapido("infoFS"));
         verDisco.addActionListener(evento -> abrirVisorDisco());
         limpiar.addActionListener(evento -> limpiarTerminal());
 
