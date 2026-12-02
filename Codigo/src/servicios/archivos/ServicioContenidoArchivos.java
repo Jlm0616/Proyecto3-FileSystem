@@ -8,7 +8,10 @@ import almacenamiento.asignacion.AsignadorContiguo;
 import almacenamiento.asignacion.AsignadorEnlazado;
 import almacenamiento.asignacion.AsignadorIndexado;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
+import modelo.archivos.BloqueAsignado;
 import modelo.archivos.FCB;
 
 /**
@@ -54,6 +57,99 @@ public final class ServicioContenidoArchivos {
 
     public String getEstrategia() {
         return estrategia;
+    }
+
+    public int getTamanoBloque() {
+        return bloques.getTamanoBloque();
+    }
+
+    /**
+     * Mapa de bloques de un archivo, en el orden en que se leen.
+     *
+     * Para cada bloque se calcula su offset real en el .fs y cuantos
+     * bytes del archivo contiene, segun la estrategia del volumen:
+     *  - CONTIGUA: bloqueInicial .. bloqueInicial + cantidad - 1.
+     *  - ENLAZADA: se sigue el puntero de los primeros 8 bytes.
+     *  - INDEXADA: primero el bloque indice y luego sus referencias.
+     *
+     * Un archivo vacio (o un directorio) devuelve una lista vacia.
+     */
+    public List<BloqueAsignado> obtenerMapaBloques(int idFCB) throws IOException {
+
+        synchronized (disco) {
+
+            FCB fcb = gestorFCB.leerFCB(idFCB);
+            if (fcb == null) {
+                throw new IOException("No existe el FCB " + idFCB);
+            }
+
+            List<BloqueAsignado> mapa = new ArrayList<>();
+            if (!fcb.esArchivo() || fcb.getCantidadBloques() == 0) {
+                return mapa;
+            }
+
+            validarReferencia(fcb);
+
+            long restante = fcb.getTamanoBytes();
+            long inicio = fcb.getBloqueInicial();
+
+            switch (estrategia) {
+
+                case "CONTIGUA":
+                    for (long i = 0; i < fcb.getCantidadBloques(); i++) {
+                        int util = (int) Math.min(bloques.getTamanoBloque(), restante);
+                        mapa.add(new BloqueAsignado(inicio + i,
+                                bloques.obtenerOffsetBloque(inicio + i),
+                                BloqueAsignado.Rol.DATOS, util,
+                                BloqueAsignado.SIN_SIGUIENTE));
+                        restante -= util;
+                    }
+                    break;
+
+                case "ENLAZADA":
+                    List<Long> cadena = enlazado.recorrer(inicio);
+                    for (int i = 0; i < cadena.size(); i++) {
+                        int util = (int) Math.min(
+                                enlazado.getCapacidadDatosPorBloque(), restante);
+                        long siguiente = i == cadena.size() - 1
+                                ? BloqueAsignado.SIN_SIGUIENTE
+                                : cadena.get(i + 1);
+                        mapa.add(new BloqueAsignado(cadena.get(i),
+                                bloques.obtenerOffsetBloque(cadena.get(i)),
+                                BloqueAsignado.Rol.ENLAZADO, util, siguiente));
+                        restante -= util;
+                    }
+                    break;
+
+                case "INDEXADA":
+                    mapa.add(new BloqueAsignado(inicio,
+                            bloques.obtenerOffsetBloque(inicio),
+                            BloqueAsignado.Rol.INDICE, 0,
+                            BloqueAsignado.SIN_SIGUIENTE));
+                    for (long indice : indexado.obtenerBloques(inicio)) {
+                        int util = (int) Math.min(bloques.getTamanoBloque(), restante);
+                        mapa.add(new BloqueAsignado(indice,
+                                bloques.obtenerOffsetBloque(indice),
+                                BloqueAsignado.Rol.DATOS, util,
+                                BloqueAsignado.SIN_SIGUIENTE));
+                        restante -= util;
+                    }
+                    break;
+
+                default:
+                    throw new IOException("Estrategia desconocida: " + estrategia);
+            }
+
+            return mapa;
+        }
+    }
+
+    /**
+     * Bytes crudos de un bloque reservado, tal como estan en el .fs
+     * (incluye punteros de enlace o referencias del bloque indice).
+     */
+    public byte[] leerBloqueCrudo(long indice) throws IOException {
+        return bloques.leerBloque(indice);
     }
 
     /**

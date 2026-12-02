@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.IntPredicate;
+import java.util.regex.Pattern;
 import modelo.archivos.FCB;
 
 /**
@@ -49,6 +50,72 @@ public final class ServicioEntradas {
      */
     public void setVerificadorEnUso(IntPredicate verificador) {
         this.verificadorEnUso = verificador;
+    }
+
+    /** true si el ultimo segmento de la ruta usa comodines (* o ?). */
+    public static boolean tieneComodin(String ruta) {
+        if (ruta == null) {
+            return false;
+        }
+        String ultimo = ruta.substring(ruta.lastIndexOf('/') + 1);
+        return ultimo.indexOf('*') >= 0 || ultimo.indexOf('?') >= 0;
+    }
+
+    /**
+     * Coincidencia estilo shell sobre un nombre:
+     *  - "*" coincide con cualquier secuencia (incluso vacia),
+     *  - "?" coincide con exactamente un caracter.
+     * Ejemplos: "*" (todos), "*.txt", "nota?.md", "img_*".
+     */
+    public static boolean coincide(String nombre, String patron) {
+        StringBuilder regex = new StringBuilder();
+        StringBuilder literal = new StringBuilder();
+        for (char c : patron.toCharArray()) {
+            if (c == '*' || c == '?') {
+                if (literal.length() > 0) {
+                    regex.append(Pattern.quote(literal.toString()));
+                    literal.setLength(0);
+                }
+                regex.append(c == '*' ? ".*" : ".");
+            } else {
+                literal.append(c);
+            }
+        }
+        if (literal.length() > 0) {
+            regex.append(Pattern.quote(literal.toString()));
+        }
+        return nombre.matches(regex.toString());
+    }
+
+    /**
+     * Expande un comodin del ultimo segmento: "docs/*.txt" devuelve las
+     * rutas de los hijos de docs que terminan en .txt, listas para
+     * eliminar(). Los directorios intermedios no admiten comodines.
+     * El resultado esta ordenado por nombre.
+     */
+    public List<String> expandirComodin(String ruta, int actual) throws IOException {
+        String normalizada = ruta.trim();
+        int separador = normalizada.lastIndexOf('/');
+        String patron = normalizada.substring(separador + 1);
+        String rutaPadre = separador < 0 ? "."
+                : separador == 0 ? "/" : normalizada.substring(0, separador);
+        if (rutaPadre.indexOf('*') >= 0 || rutaPadre.indexOf('?') >= 0) {
+            throw new IOException("Solo se admiten comodines en el ultimo nombre de la ruta.");
+        }
+        FCB padre = rutas.resolver(rutaPadre, actual);
+        if (!padre.esDirectorio()) {
+            throw new IOException("No es un directorio: " + rutaPadre);
+        }
+        String prefijo = separador < 0 ? ""
+                : separador == 0 ? "/" : rutaPadre + "/";
+        List<String> coincidencias = new ArrayList<>();
+        for (FCB hijo : directorios.listarHijos(padre.getId())) {
+            if (coincide(hijo.getNombre(), patron)) {
+                coincidencias.add(prefijo + hijo.getNombre());
+            }
+        }
+        coincidencias.sort(null);
+        return coincidencias;
     }
 
     /** Crea un archivo vacio sin sobrescribir uno existente. */

@@ -16,8 +16,10 @@ import java.util.Scanner;
 import java.util.concurrent.ThreadLocalRandom;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import modelo.archivos.BloqueAsignado;
 import modelo.archivos.EntradaArchivoAbierto;
 import modelo.archivos.FCB;
+import modelo.disco.DistribucionMetadatos;
 import servicios.archivos.ServicioRutas;
 import servicios.archivos.ServicioDirectorios;
 import servicios.archivos.ServicioEntradas;
@@ -178,6 +180,9 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                     case "viewfileopen":
                         mostrarArchivosAbiertos(argumento);
                         break;
+                    case "viewfcb":
+                        mostrarFCB(argumento);
+                        break;
                     case "write":
                         escribirContenido(argumento);
                         break;
@@ -230,6 +235,8 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         System.out.println("  mount archivo.fs       Montar un disco existente");
         System.out.println("  infoFS                 Tamano, espacio utilizado/disponible y estructuras");
         System.out.println("  viewFilesOpen          Ver la tabla de archivos abiertos");
+        System.out.println("  viewFCB [-x] ruta      Ver el FCB, si esta abierto y sus bloques");
+        System.out.println("                         (-x: volcado hexadecimal con offsets del .fs)");
         System.out.println(" Usuarios y grupos");
         System.out.println("  useradd usuario [grupo] Crear usuario (pide nombre completo y contrasena)");
         System.out.println("  groupadd nombre        Crear un grupo (solo root)");
@@ -248,10 +255,11 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         System.out.println("  write ruta texto       Reemplazar contenido (provisional hasta note)");
         System.out.println("  mv origen destino      Mover o renombrar");
         System.out.println("  rm [-R] ruta           Borrar archivo o directorio (-R recursivo)");
+        System.out.println("                         Comodines: rm *, rm *.txt, rm docs/nota?.md");
         System.out.println(" Permisos");
         System.out.println("  chmod modo ruta        Permisos: 75 (dueno, grupo) o 640 (con otros)");
-        System.out.println("  chown usuario ruta     Cambiar propietario (solo root)");
-        System.out.println("  chgrp grupo ruta       Cambiar grupo (root o propietario)");
+        System.out.println("  chown [-R] usuario ruta Cambiar propietario (solo root)");
+        System.out.println("  chgrp [-R] grupo ruta  Cambiar grupo (root o propietario)");
         System.out.println(" Terminal");
         System.out.println("  clear                  Limpiar la pantalla");
         System.out.println("  help                   Mostrar esta ayuda");
@@ -704,7 +712,11 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         boolean recursivo = argumento.equals("-R") || argumento.startsWith("-R ");
         String ruta = recursivo ? argumento.substring(2).trim() : argumento;
         if (ruta.isBlank() || ruta.startsWith("-")) {
-            System.out.println("Uso: rm [-R] ruta");
+            System.out.println("Uso: rm [-R] ruta   (admite comodines: rm *, rm *.txt, rm docs/a?.md)");
+            return;
+        }
+        if (ServicioEntradas.tieneComodin(ruta)) {
+            eliminarConComodin(ruta, recursivo);
             return;
         }
         FCB objetivo = servicioRutas.resolver(ruta, sesion.getDirectorioActual());
@@ -712,6 +724,44 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         int total = servicioEntradas.eliminar(
                 ruta, sesion.getDirectorioActual(), recursivo, sesion.getDirectorioActual());
         System.out.println("Entradas eliminadas: " + total);
+    }
+
+    /**
+     * rm con comodines en el ultimo nombre (*, *.ext, ?). Cada coincidencia
+     * pasa por las mismas validaciones que un rm normal (permisos, archivos
+     * abiertos, directorio actual). Sin -R los directorios se omiten, como
+     * en UNIX. Un error en una entrada no detiene las demas.
+     */
+    private void eliminarConComodin(String patron, boolean recursivo) throws IOException {
+        List<String> coincidencias = servicioEntradas.expandirComodin(
+                patron, sesion.getDirectorioActual());
+        if (coincidencias.isEmpty()) {
+            System.out.println("No hay coincidencias para: " + patron);
+            return;
+        }
+        int eliminadas = 0;
+        int omitidas = 0;
+        int errores = 0;
+        for (String ruta : coincidencias) {
+            try {
+                FCB objetivo = servicioRutas.resolver(ruta, sesion.getDirectorioActual());
+                if (objetivo.esDirectorio() && !recursivo) {
+                    System.out.println("Omitido (es un directorio, use rm -R): " + ruta);
+                    omitidas++;
+                    continue;
+                }
+                servicioPermisos.exigirBorradoRecursivo(objetivo, sesion.getUsuarioActual());
+                eliminadas += servicioEntradas.eliminar(ruta, sesion.getDirectorioActual(),
+                        recursivo, sesion.getDirectorioActual());
+                System.out.println("Eliminado: " + ruta);
+            } catch (IOException | IllegalArgumentException | IllegalStateException e) {
+                System.out.println("ERROR (" + ruta + "): " + e.getMessage());
+                errores++;
+            }
+        }
+        System.out.println("Entradas eliminadas: " + eliminadas + " (coincidencias: "
+                + coincidencias.size() + ", omitidas: " + omitidas
+                + ", con error: " + errores + ")");
     }
 
     /** Muestra los bytes de un archivo interpretados como texto UTF-8. */
@@ -824,6 +874,220 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                     formato.format(new Date(e.getFechaApertura())),
                     rutaDeFCB(e.getIdFCB())));
         }
+    }
+
+    /**
+     * viewFCB ruta: muestra el bloque de control del archivo o directorio
+     * con los atributos de la Tabla 12.1 (Stallings): nombre, tipo,
+     * ubicacion, propietario, grupo, permisos, tamano, fechas y enlaces,
+     * ademas de la posicion real del registro FCB dentro del .fs.
+     */
+    private void mostrarFCB(String argumento) throws IOException {
+        exigirDiscoMontado();
+        String ruta = argumento.trim();
+        boolean volcado = ruta.equals("-x") || ruta.startsWith("-x ");
+        if (volcado) {
+            ruta = ruta.substring(2).trim();
+        }
+        if (ruta.isEmpty() || ruta.startsWith("-")) {
+            System.out.println("Uso: viewFCB [-x] ruta (-x: volcado hexadecimal de los bloques)");
+            return;
+        }
+        FCB fcb = servicioRutas.resolver(ruta, sesion.getDirectorioActual());
+        servicioPermisos.exigirRecorrido(fcb, sesion.getUsuarioActual());
+
+        SimpleDateFormat formato = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
+        long offsetRegistro = montaje.getGestorFCB().getDistribucion()
+                .obtenerOffsetFCB(fcb.getId());
+
+        System.out.println("FCB #" + fcb.getId() + "  " + rutaDeFCB(fcb.getId()));
+        imprimirAtributo("Nombre", fcb.getNombre());
+        imprimirAtributo("Tipo", fcb.esDirectorio() ? "Directorio" : "Archivo");
+        imprimirAtributo("Ubicacion", fcb.esRaiz() ? "(raiz)"
+                : rutaDeFCB(fcb.getIdPadre()) + " (FCB padre #" + fcb.getIdPadre() + ")");
+        imprimirAtributo("Propietario", nombreDeUsuario(fcb.getIdPropietario())
+                + " (UID " + fcb.getIdPropietario() + ")");
+        imprimirAtributo("Grupo", nombreDeGrupo(fcb.getIdGrupo())
+                + " (GID " + fcb.getIdGrupo() + ")");
+        imprimirAtributo("Permisos", cadenaPermisos(fcb)
+                + " (" + fcb.getPermisosOctales() + ")");
+        imprimirAtributo("Tamano", fcb.getTamanoBytes() + " bytes");
+        imprimirAtributo("Creado", formato.format(new Date(fcb.getFechaCreacion())));
+        imprimirAtributo("Modificado", formato.format(new Date(fcb.getFechaModificacion())));
+        imprimirAtributo("Ultimo acceso", fcb.getFechaAcceso() > 0
+                ? formato.format(new Date(fcb.getFechaAcceso())) : "-");
+        imprimirAtributo("Enlaces", String.valueOf(fcb.getCantidadEnlaces()));
+        imprimirAtributo("Registro FCB", "byte " + offsetRegistro
+                + " (0x" + Long.toHexString(offsetRegistro).toUpperCase(Locale.ROOT)
+                + ") del .fs, " + DistribucionMetadatos.TAMANO_REGISTRO_FCB + " bytes");
+        mostrarEstadoApertura(fcb);
+        if (fcb.esArchivo()) {
+            List<BloqueAsignado> mapa = mostrarMapaBloques(fcb);
+            if (volcado) {
+                // Leer el contenido exige permiso de lectura, igual que cat.
+                servicioPermisos.exigir(fcb, sesion.getUsuarioActual(),
+                        ServicioPermisos.LEER);
+                volcarBloques(mapa);
+            }
+        } else if (volcado) {
+            System.out.println("  (-x solo aplica a archivos: un directorio no tiene bloques)");
+        }
+    }
+
+    /**
+     * Volcado hexadecimal de cada bloque (estilo hexdump -C): offset
+     * absoluto en el .fs, 16 bytes en hexadecimal y su texto ASCII.
+     * Las filas en cero consecutivas se resumen con "*".
+     */
+    private void volcarBloques(List<BloqueAsignado> mapa) throws IOException {
+        for (BloqueAsignado b : mapa) {
+            byte[] datos = servicioContenido.leerBloqueCrudo(b.getIndice());
+            System.out.println();
+            System.out.println("  Bloque " + b.getIndice() + " (" + b.getRol()
+                    + ") offset " + b.getOffset() + " - " + descripcionFormato(b));
+            boolean resumido = false;
+            for (int fila = 0; fila < datos.length; fila += 16) {
+                int fin = Math.min(fila + 16, datos.length);
+                if (fila > 0 && esFilaEnCero(datos, fila, fin)) {
+                    if (!resumido) {
+                        System.out.println("    *");
+                        resumido = true;
+                    }
+                    continue;
+                }
+                resumido = false;
+                StringBuilder hex = new StringBuilder();
+                StringBuilder ascii = new StringBuilder();
+                for (int i = fila; i < fila + 16; i++) {
+                    if (i < fin) {
+                        int valor = datos[i] & 0xFF;
+                        hex.append(String.format("%02X ", valor));
+                        ascii.append(valor >= 32 && valor < 127 ? (char) valor : '.');
+                    } else {
+                        hex.append("   ");
+                    }
+                    if (i == fila + 7) {
+                        hex.append(' ');
+                    }
+                }
+                System.out.println(String.format("    %08X  %s |%s|",
+                        b.getOffset() + fila, hex, ascii));
+            }
+        }
+    }
+
+    private static boolean esFilaEnCero(byte[] datos, int desde, int hasta) {
+        for (int i = desde; i < hasta; i++) {
+            if (datos[i] != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Explica como leer los bytes del bloque segun su rol. */
+    private static String descripcionFormato(BloqueAsignado b) {
+        switch (b.getRol()) {
+            case ENLAZADO:
+                return "bytes 0-7: siguiente bloque, luego "
+                        + b.getBytesArchivo() + " bytes del archivo";
+            case INDICE:
+                return "bytes 0-7: cantidad, luego un long por bloque de datos";
+            default:
+                return b.getBytesArchivo() + " bytes del archivo";
+        }
+    }
+
+    /**
+     * Bloques del archivo en orden de lectura, con su offset real en el .fs.
+     * Se puede comprobar abriendo el .fs en un editor hexadecimal o con
+     * viewFCB -x, que vuelca el contenido de cada bloque.
+     */
+    private List<BloqueAsignado> mostrarMapaBloques(FCB fcb) throws IOException {
+        List<BloqueAsignado> mapa = servicioContenido.obtenerMapaBloques(fcb.getId());
+        imprimirAtributo("Asignacion", servicioContenido.getEstrategia()
+                + " (bloques de " + servicioContenido.getTamanoBloque() + " bytes)");
+        if (mapa.isEmpty()) {
+            imprimirAtributo("Bloques", "ninguno (archivo vacio)");
+            return mapa;
+        }
+        imprimirAtributo("Bloques", String.valueOf(mapa.size()));
+        System.out.println(String.format("    %-3s %-8s %-10s %-12s %-10s %s",
+                "#", "BLOQUE", "ROL", "OFFSET", "HEX", "CONTENIDO"));
+        int numero = 0;
+        for (BloqueAsignado b : mapa) {
+            String contenido;
+            switch (b.getRol()) {
+                case INDICE:
+                    contenido = "lista de " + (mapa.size() - 1) + " bloques de datos";
+                    break;
+                case ENLAZADO:
+                    contenido = b.getBytesArchivo() + " bytes, siguiente -> "
+                            + (b.getSiguiente() < 0 ? "fin" : String.valueOf(b.getSiguiente()));
+                    break;
+                default:
+                    contenido = b.getBytesArchivo() + " bytes";
+            }
+            System.out.println(String.format("    %-3d %-8d %-10s %-12d %-10s %s",
+                    numero++, b.getIndice(), b.getRol(), b.getOffset(),
+                    "0x" + Long.toHexString(b.getOffset()).toUpperCase(Locale.ROOT),
+                    contenido));
+        }
+        return mapa;
+    }
+
+    /**
+     * Estado "abierto/cerrado" del FCB segun la tabla de archivos abiertos
+     * (uso actual, Tabla 12.1). Lista quien lo tiene abierto y en que modo,
+     * incluidas otras terminales sobre el mismo disco.
+     */
+    private void mostrarEstadoApertura(FCB fcb) throws IOException {
+        if (!fcb.esArchivo()) {
+            imprimirAtributo("Estado", "- (los directorios no se abren)");
+            return;
+        }
+        List<EntradaArchivoAbierto> aperturas = tablaAbiertos.buscarPorFCB(fcb.getId());
+        if (aperturas.isEmpty()) {
+            imprimirAtributo("Estado", "CERRADO");
+            return;
+        }
+        imprimirAtributo("Estado", "ABIERTO (" + aperturas.size()
+                + (aperturas.size() == 1 ? " apertura)" : " aperturas)"));
+        for (EntradaArchivoAbierto e : aperturas) {
+            boolean propia = e.getIdSesion() == idSesion
+                    && e.getPidProceso() == tablaAbiertos.getPidProceso();
+            System.out.println("                   fd=" + e.getDescriptor()
+                    + " modo " + (e.esEscritura() ? "W" : "R")
+                    + " por " + nombreDeUsuario(e.getIdUsuario())
+                    + " (pid " + e.getPidProceso() + (propia ? ", esta terminal" : "") + ")");
+        }
+    }
+
+    private static void imprimirAtributo(String nombre, String valor) {
+        System.out.println(String.format("  %-16s %s", nombre + ":", valor));
+    }
+
+    /** Permisos al estilo ls -l: d/- seguido de rwx de dueno, grupo y otros. */
+    private static String cadenaPermisos(FCB fcb) {
+        StringBuilder texto = new StringBuilder(fcb.esDirectorio() ? "d" : "-");
+        String letras = "rwx";
+        for (int bit = 8; bit >= 0; bit--) {
+            texto.append((fcb.getPermisos() & (1 << bit)) != 0
+                    ? letras.charAt((8 - bit) % 3) : '-');
+        }
+        return texto.toString();
+    }
+
+    private String nombreDeGrupo(int gid) {
+        try {
+            var grupo = montaje.getGestorMetadatos().leerGrupo(gid);
+            if (grupo != null) {
+                return grupo.getNombre();
+            }
+        } catch (IOException | RuntimeException e) {
+            // Se muestra el GID si no se puede leer el grupo.
+        }
+        return "gid=" + gid;
     }
 
     /** Registra la apertura de un archivo en la tabla compartida. */
@@ -953,32 +1217,56 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                 + " (" + String.format("%03o", actualizado.getPermisos()) + ")");
     }
 
-    /** Sintaxis: chown usuario ruta. Solo root. */
+    /** Sintaxis: chown [-R] usuario ruta. Solo root. */
     private void cambiarPropietario(String argumento) throws IOException {
         exigirDiscoMontado();
-        String[] partes = argumento.trim().split("\\s+", 2);
-        if (partes.length != 2 || partes[1].isBlank()) {
-            System.out.println("Uso: chown usuario ruta");
+        String texto = argumento.trim();
+        boolean recursivo = texto.equals("-R") || texto.startsWith("-R ");
+        if (recursivo) {
+            texto = texto.substring(2).trim();
+        }
+        String[] partes = texto.split("\\s+", 2);
+        if (partes.length != 2 || partes[1].isBlank() || partes[0].startsWith("-")) {
+            System.out.println("Uso: chown [-R] usuario ruta");
             return;
         }
         FCB objetivo = servicioRutas.resolver(partes[1], sesion.getDirectorioActual());
         servicioPermisos.exigirRecorrido(objetivo, sesion.getUsuarioActual());
+        if (recursivo) {
+            int total = servicioAtributos.chownRecursivo(objetivo.getId(),
+                    partes[0], sesion.getUsuarioActual());
+            System.out.println("Propietario actualizado a " + partes[0] + " en "
+                    + total + (total == 1 ? " entrada." : " entradas."));
+            return;
+        }
         FCB actualizado = servicioAtributos.chown(objetivo.getId(),
                 partes[0], sesion.getUsuarioActual());
         System.out.println("Propietario actualizado: " + actualizado.getNombre()
                 + " (UID=" + actualizado.getIdPropietario() + ")");
     }
 
-    /** Sintaxis: chgrp grupo ruta. Propietario sujeto a membresia. */
+    /** Sintaxis: chgrp [-R] grupo ruta. Root o propietario (su grupo principal). */
     private void cambiarGrupo(String argumento) throws IOException {
         exigirDiscoMontado();
-        String[] partes = argumento.trim().split("\\s+", 2);
-        if (partes.length != 2 || partes[1].isBlank()) {
-            System.out.println("Uso: chgrp grupo ruta");
+        String texto = argumento.trim();
+        boolean recursivo = texto.equals("-R") || texto.startsWith("-R ");
+        if (recursivo) {
+            texto = texto.substring(2).trim();
+        }
+        String[] partes = texto.split("\\s+", 2);
+        if (partes.length != 2 || partes[1].isBlank() || partes[0].startsWith("-")) {
+            System.out.println("Uso: chgrp [-R] grupo ruta");
             return;
         }
         FCB objetivo = servicioRutas.resolver(partes[1], sesion.getDirectorioActual());
         servicioPermisos.exigirRecorrido(objetivo, sesion.getUsuarioActual());
+        if (recursivo) {
+            int total = servicioAtributos.chgrpRecursivo(objetivo.getId(),
+                    partes[0], sesion.getUsuarioActual());
+            System.out.println("Grupo actualizado a " + partes[0] + " en "
+                    + total + (total == 1 ? " entrada." : " entradas."));
+            return;
+        }
         FCB actualizado = servicioAtributos.chgrp(objetivo.getId(),
                 partes[0], sesion.getUsuarioActual());
         System.out.println("Grupo actualizado: " + actualizado.getNombre()
