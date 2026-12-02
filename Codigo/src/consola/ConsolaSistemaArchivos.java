@@ -709,7 +709,11 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         boolean recursivo = argumento.equals("-R") || argumento.startsWith("-R ");
         String ruta = recursivo ? argumento.substring(2).trim() : argumento;
         if (ruta.isBlank() || ruta.startsWith("-")) {
-            System.out.println("Uso: rm [-R] ruta");
+            System.out.println("Uso: rm [-R] ruta   (admite comodines: rm *, rm *.txt, rm docs/a?.md)");
+            return;
+        }
+        if (ServicioEntradas.tieneComodin(ruta)) {
+            eliminarConComodin(ruta, recursivo);
             return;
         }
         FCB objetivo = servicioRutas.resolver(ruta, sesion.getDirectorioActual());
@@ -717,6 +721,44 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         int total = servicioEntradas.eliminar(
                 ruta, sesion.getDirectorioActual(), recursivo, sesion.getDirectorioActual());
         System.out.println("Entradas eliminadas: " + total);
+    }
+
+    /**
+     * rm con comodines en el ultimo nombre (*, *.ext, ?). Cada coincidencia
+     * pasa por las mismas validaciones que un rm normal (permisos, archivos
+     * abiertos, directorio actual). Sin -R los directorios se omiten, como
+     * en UNIX. Un error en una entrada no detiene las demas.
+     */
+    private void eliminarConComodin(String patron, boolean recursivo) throws IOException {
+        List<String> coincidencias = servicioEntradas.expandirComodin(
+                patron, sesion.getDirectorioActual());
+        if (coincidencias.isEmpty()) {
+            System.out.println("No hay coincidencias para: " + patron);
+            return;
+        }
+        int eliminadas = 0;
+        int omitidas = 0;
+        int errores = 0;
+        for (String ruta : coincidencias) {
+            try {
+                FCB objetivo = servicioRutas.resolver(ruta, sesion.getDirectorioActual());
+                if (objetivo.esDirectorio() && !recursivo) {
+                    System.out.println("Omitido (es un directorio, use rm -R): " + ruta);
+                    omitidas++;
+                    continue;
+                }
+                servicioPermisos.exigirBorradoRecursivo(objetivo, sesion.getUsuarioActual());
+                eliminadas += servicioEntradas.eliminar(ruta, sesion.getDirectorioActual(),
+                        recursivo, sesion.getDirectorioActual());
+                System.out.println("Eliminado: " + ruta);
+            } catch (IOException | IllegalArgumentException | IllegalStateException e) {
+                System.out.println("ERROR (" + ruta + "): " + e.getMessage());
+                errores++;
+            }
+        }
+        System.out.println("Entradas eliminadas: " + eliminadas + " (coincidencias: "
+                + coincidencias.size() + ", omitidas: " + omitidas
+                + ", con error: " + errores + ")");
     }
 
     /** Muestra los bytes de un archivo interpretados como texto UTF-8. */
