@@ -3,6 +3,12 @@ package servicios.seguridad;
 import almacenamiento.DiscoVirtual;
 import almacenamiento.GestorFCB;
 import java.io.IOException;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import modelo.archivos.FCB;
 import modelo.seguridad.Grupo;
 import modelo.seguridad.Usuario;
@@ -86,6 +92,59 @@ public final class ServicioAtributosFCB {
             gestorFCB.actualizarFCB(idFCB, actualizado);
             return actualizado;
         }
+    }
+
+    /**
+     * chown -R: cambia el propietario del FCB y de todo su subarbol.
+     * Recorre en preorden (el directorio y luego sus hijos) y devuelve
+     * cuantas entradas se actualizaron.
+     */
+    public int chownRecursivo(int idFCB, String nombreNuevoPropietario,
+            Usuario actor) throws IOException {
+        synchronized (disco) {
+            int total = 0;
+            for (FCB entrada : reunirSubarbol(idFCB)) {
+                chown(entrada.getId(), nombreNuevoPropietario, actor);
+                total++;
+            }
+            return total;
+        }
+    }
+
+    /** Entradas del subarbol en preorden, sin repetir (protege de ciclos). */
+    private List<FCB> reunirSubarbol(int idFCB) throws IOException {
+        List<FCB> resultado = new ArrayList<>();
+        Set<Integer> visitados = new HashSet<>();
+        Deque<FCB> pendientes = new ArrayDeque<>();
+        pendientes.push(obtenerExistente(idFCB));
+        while (!pendientes.isEmpty()) {
+            FCB actual = pendientes.pop();
+            if (!visitados.add(actual.getId())) {
+                throw new IOException("Ciclo de directorios detectado.");
+            }
+            resultado.add(actual);
+            if (actual.esDirectorio()) {
+                List<FCB> hijos = hijosDe(actual.getId());
+                for (int i = hijos.size() - 1; i >= 0; i--) {
+                    pendientes.push(hijos.get(i));
+                }
+            }
+        }
+        return resultado;
+    }
+
+    /** Hijos directos de un directorio recorriendo la tabla de FCB. */
+    private List<FCB> hijosDe(int idDirectorio) throws IOException {
+        List<FCB> hijos = new ArrayList<>();
+        long total = gestorFCB.getDistribucion().getCantidadFCB();
+        for (long i = 0; i < total; i++) {
+            FCB fcb = gestorFCB.leerFCB(i);
+            if (fcb != null && fcb.getId() != idDirectorio
+                    && fcb.getIdPadre() == idDirectorio) {
+                hijos.add(fcb);
+            }
+        }
+        return hijos;
     }
 
     private FCB obtenerExistente(int idFCB) throws IOException {
