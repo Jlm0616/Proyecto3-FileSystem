@@ -840,8 +840,12 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
     private void mostrarFCB(String argumento) throws IOException {
         exigirDiscoMontado();
         String ruta = argumento.trim();
-        if (ruta.isEmpty()) {
-            System.out.println("Uso: viewFCB ruta");
+        boolean volcado = ruta.equals("-x") || ruta.startsWith("-x ");
+        if (volcado) {
+            ruta = ruta.substring(2).trim();
+        }
+        if (ruta.isEmpty() || ruta.startsWith("-")) {
+            System.out.println("Uso: viewFCB [-x] ruta (-x: volcado hexadecimal de los bloques)");
             return;
         }
         FCB fcb = servicioRutas.resolver(ruta, sesion.getDirectorioActual());
@@ -873,7 +877,79 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                 + ") del .fs, " + DistribucionMetadatos.TAMANO_REGISTRO_FCB + " bytes");
         mostrarEstadoApertura(fcb);
         if (fcb.esArchivo()) {
-            mostrarMapaBloques(fcb);
+            List<BloqueAsignado> mapa = mostrarMapaBloques(fcb);
+            if (volcado) {
+                // Leer el contenido exige permiso de lectura, igual que cat.
+                servicioPermisos.exigir(fcb, sesion.getUsuarioActual(),
+                        ServicioPermisos.LEER);
+                volcarBloques(mapa);
+            }
+        } else if (volcado) {
+            System.out.println("  (-x solo aplica a archivos: un directorio no tiene bloques)");
+        }
+    }
+
+    /**
+     * Volcado hexadecimal de cada bloque (estilo hexdump -C): offset
+     * absoluto en el .fs, 16 bytes en hexadecimal y su texto ASCII.
+     * Las filas en cero consecutivas se resumen con "*".
+     */
+    private void volcarBloques(List<BloqueAsignado> mapa) throws IOException {
+        for (BloqueAsignado b : mapa) {
+            byte[] datos = servicioContenido.leerBloqueCrudo(b.getIndice());
+            System.out.println();
+            System.out.println("  Bloque " + b.getIndice() + " (" + b.getRol()
+                    + ") offset " + b.getOffset() + " - " + descripcionFormato(b));
+            boolean resumido = false;
+            for (int fila = 0; fila < datos.length; fila += 16) {
+                int fin = Math.min(fila + 16, datos.length);
+                if (fila > 0 && esFilaEnCero(datos, fila, fin)) {
+                    if (!resumido) {
+                        System.out.println("    *");
+                        resumido = true;
+                    }
+                    continue;
+                }
+                resumido = false;
+                StringBuilder hex = new StringBuilder();
+                StringBuilder ascii = new StringBuilder();
+                for (int i = fila; i < fila + 16; i++) {
+                    if (i < fin) {
+                        int valor = datos[i] & 0xFF;
+                        hex.append(String.format("%02X ", valor));
+                        ascii.append(valor >= 32 && valor < 127 ? (char) valor : '.');
+                    } else {
+                        hex.append("   ");
+                    }
+                    if (i == fila + 7) {
+                        hex.append(' ');
+                    }
+                }
+                System.out.println(String.format("    %08X  %s |%s|",
+                        b.getOffset() + fila, hex, ascii));
+            }
+        }
+    }
+
+    private static boolean esFilaEnCero(byte[] datos, int desde, int hasta) {
+        for (int i = desde; i < hasta; i++) {
+            if (datos[i] != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Explica como leer los bytes del bloque segun su rol. */
+    private static String descripcionFormato(BloqueAsignado b) {
+        switch (b.getRol()) {
+            case ENLAZADO:
+                return "bytes 0-7: siguiente bloque, luego "
+                        + b.getBytesArchivo() + " bytes del archivo";
+            case INDICE:
+                return "bytes 0-7: cantidad, luego un long por bloque de datos";
+            default:
+                return b.getBytesArchivo() + " bytes del archivo";
         }
     }
 
