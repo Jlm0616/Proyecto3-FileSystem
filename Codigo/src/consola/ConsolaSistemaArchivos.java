@@ -235,6 +235,8 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         System.out.println("  mount archivo.fs       Montar un disco existente");
         System.out.println("  infoFS                 Tamano, espacio utilizado/disponible y estructuras");
         System.out.println("  viewFilesOpen          Ver la tabla de archivos abiertos");
+        System.out.println("  viewFCB [-x] ruta      Ver el FCB, si esta abierto y sus bloques");
+        System.out.println("                         (-x: volcado hexadecimal con offsets del .fs)");
         System.out.println(" Usuarios y grupos");
         System.out.println("  useradd usuario [grupo] Crear usuario (pide nombre completo y contrasena)");
         System.out.println("  groupadd nombre        Crear un grupo (solo root)");
@@ -253,10 +255,11 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         System.out.println("  write ruta texto       Reemplazar contenido (provisional hasta note)");
         System.out.println("  mv origen destino      Mover o renombrar");
         System.out.println("  rm [-R] ruta           Borrar archivo o directorio (-R recursivo)");
+        System.out.println("                         Comodines: rm *, rm *.txt, rm docs/nota?.md");
         System.out.println(" Permisos");
         System.out.println("  chmod modo ruta        Permisos: 75 (dueno, grupo) o 640 (con otros)");
-        System.out.println("  chown usuario ruta     Cambiar propietario (solo root)");
-        System.out.println("  chgrp grupo ruta       Cambiar grupo (root o propietario)");
+        System.out.println("  chown [-R] usuario ruta Cambiar propietario (solo root)");
+        System.out.println("  chgrp [-R] grupo ruta  Cambiar grupo (root o propietario)");
         System.out.println(" Terminal");
         System.out.println("  clear                  Limpiar la pantalla");
         System.out.println("  help                   Mostrar esta ayuda");
