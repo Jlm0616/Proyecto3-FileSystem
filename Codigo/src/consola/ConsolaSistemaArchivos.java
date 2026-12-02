@@ -1172,32 +1172,56 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                 + " (" + String.format("%03o", actualizado.getPermisos()) + ")");
     }
 
-    /** Sintaxis: chown usuario ruta. Solo root. */
+    /** Sintaxis: chown [-R] usuario ruta. Solo root. */
     private void cambiarPropietario(String argumento) throws IOException {
         exigirDiscoMontado();
-        String[] partes = argumento.trim().split("\\s+", 2);
-        if (partes.length != 2 || partes[1].isBlank()) {
-            System.out.println("Uso: chown usuario ruta");
+        String texto = argumento.trim();
+        boolean recursivo = texto.equals("-R") || texto.startsWith("-R ");
+        if (recursivo) {
+            texto = texto.substring(2).trim();
+        }
+        String[] partes = texto.split("\\s+", 2);
+        if (partes.length != 2 || partes[1].isBlank() || partes[0].startsWith("-")) {
+            System.out.println("Uso: chown [-R] usuario ruta");
             return;
         }
         FCB objetivo = servicioRutas.resolver(partes[1], sesion.getDirectorioActual());
         servicioPermisos.exigirRecorrido(objetivo, sesion.getUsuarioActual());
+        if (recursivo) {
+            int total = servicioAtributos.chownRecursivo(objetivo.getId(),
+                    partes[0], sesion.getUsuarioActual());
+            System.out.println("Propietario actualizado a " + partes[0] + " en "
+                    + total + (total == 1 ? " entrada." : " entradas."));
+            return;
+        }
         FCB actualizado = servicioAtributos.chown(objetivo.getId(),
                 partes[0], sesion.getUsuarioActual());
         System.out.println("Propietario actualizado: " + actualizado.getNombre()
                 + " (UID=" + actualizado.getIdPropietario() + ")");
     }
 
-    /** Sintaxis: chgrp grupo ruta. Propietario sujeto a membresia. */
+    /** Sintaxis: chgrp [-R] grupo ruta. Root o propietario (su grupo principal). */
     private void cambiarGrupo(String argumento) throws IOException {
         exigirDiscoMontado();
-        String[] partes = argumento.trim().split("\\s+", 2);
-        if (partes.length != 2 || partes[1].isBlank()) {
-            System.out.println("Uso: chgrp grupo ruta");
+        String texto = argumento.trim();
+        boolean recursivo = texto.equals("-R") || texto.startsWith("-R ");
+        if (recursivo) {
+            texto = texto.substring(2).trim();
+        }
+        String[] partes = texto.split("\\s+", 2);
+        if (partes.length != 2 || partes[1].isBlank() || partes[0].startsWith("-")) {
+            System.out.println("Uso: chgrp [-R] grupo ruta");
             return;
         }
         FCB objetivo = servicioRutas.resolver(partes[1], sesion.getDirectorioActual());
         servicioPermisos.exigirRecorrido(objetivo, sesion.getUsuarioActual());
+        if (recursivo) {
+            int total = servicioAtributos.chgrpRecursivo(objetivo.getId(),
+                    partes[0], sesion.getUsuarioActual());
+            System.out.println("Grupo actualizado a " + partes[0] + " en "
+                    + total + (total == 1 ? " entrada." : " entradas."));
+            return;
+        }
         FCB actualizado = servicioAtributos.chgrp(objetivo.getId(),
                 partes[0], sesion.getUsuarioActual());
         System.out.println("Grupo actualizado: " + actualizado.getNombre()
