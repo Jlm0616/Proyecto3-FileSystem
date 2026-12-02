@@ -27,6 +27,13 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
+
+import modelo.archivos.BloqueAsignado;
+import servicios.archivos.ServicioContenidoArchivos;
+import servicios.archivos.ServicioDirectorios;
+import servicios.archivos.ServicioEntradas;
+import servicios.archivos.ServicioRutas;
 
 import modelo.disco.DistribucionDisco;
 import modelo.disco.DistribucionMetadatos;
@@ -162,6 +169,12 @@ public class Main {
             probarFormateo();
 
             probarMontaje();
+
+            probarComodines();
+
+            for (EstrategiaAsignacion estrategia : EstrategiaAsignacion.values()) {
+                probarMapaBloques(estrategia);
+            }
 
             System.out.println();
             System.out.println("Pruebas iniciales finalizadas.");
@@ -1444,6 +1457,121 @@ public class Main {
 
             System.out.println("Montaje integral: CORRECTO");
 
+        } finally {
+            Arrays.fill(clave, '\0');
+            if (creado) {
+                Files.deleteIfExists(ruta);
+            }
+        }
+    }
+
+    // ==========================================
+    // PRUEBA DE COMODINES (rm * / rm *.ext)
+    // ==========================================
+
+    private static void probarComodines() {
+
+        System.out.println();
+        System.out.println("Prueba de comodines:");
+        System.out.println("------------------------------");
+
+        String[][] casos = {
+                // nombre, patron, esperado
+                {"a.txt", "*", "si"},
+                {"a.txt", "*.txt", "si"},
+                {"a.txt.bak", "*.txt", "no"},
+                {"notas.md", "*.txt", "no"},
+                {"nota1.md", "nota?.md", "si"},
+                {"nota10.md", "nota?.md", "no"},
+                {"a+b(1).txt", "a+b(?).txt", "si"},
+                {"img_01", "img_*", "si"},
+                {".txt", "*.txt", "si"},
+        };
+        for (String[] caso : casos) {
+            boolean obtenido = ServicioEntradas.coincide(caso[0], caso[1]);
+            if (obtenido != caso[2].equals("si")) {
+                throw new IllegalStateException("Comodin incorrecto: "
+                        + caso[0] + " vs " + caso[1]);
+            }
+        }
+        if (!ServicioEntradas.tieneComodin("docs/*.txt")
+                || ServicioEntradas.tieneComodin("do*cs/a.txt")) {
+            throw new IllegalStateException("Deteccion de comodin incorrecta.");
+        }
+        System.out.println("Coincidencia * y ?: CORRECTO");
+    }
+
+    // ==========================================
+    // PRUEBA DEL MAPA DE BLOQUES (viewFCB)
+    // ==========================================
+
+    /**
+     * Escribe un archivo de varios bloques y comprueba que cada offset del
+     * mapa contiene en el .fs exactamente el fragmento esperado.
+     */
+    private static void probarMapaBloques(EstrategiaAsignacion estrategia)
+            throws IOException {
+
+        System.out.println();
+        System.out.println("Prueba de mapa de bloques (" + estrategia + "):");
+        System.out.println("------------------------------");
+
+        String nombre = "pruebaMapa_"
+                + java.util.UUID.randomUUID().toString().replace("-", "")
+                + ".fs";
+        Path ruta = Path.of(nombre);
+        ConfiguracionDisco config = new ConfiguracionDisco(
+                nombre, "fsMapa", 1024L * 1024, 512, estrategia);
+        char[] clave = "ClavePrueba123!".toCharArray();
+        boolean creado = false;
+
+        try {
+            FormateadorDisco.formatear(config, clave);
+            creado = true;
+
+            try (MontadorDisco montaje = MontadorDisco.montar(ruta)) {
+                ServicioContenidoArchivos contenido = new ServicioContenidoArchivos(
+                        montaje.getDisco(), montaje.getGestorFCB(),
+                        montaje.getGestorEspacioLibre());
+                ServicioRutas rutas = new ServicioRutas(montaje.getGestorFCB());
+                ServicioEntradas entradas = new ServicioEntradas(
+                        montaje.getGestorFCB(), rutas,
+                        new ServicioDirectorios(montaje.getGestorFCB()), contenido);
+
+                byte[] datos = new byte[1300];
+                for (int i = 0; i < datos.length; i++) {
+                    datos[i] = (byte) ('a' + i % 26);
+                }
+                FCB archivo = entradas.crearArchivo("/mapa.txt", FCB.ID_RAIZ, 0, 0);
+                contenido.escribir(archivo.getId(), datos);
+
+                List<BloqueAsignado> mapa = contenido.obtenerMapaBloques(archivo.getId());
+                int saltoEncabezado = estrategia == EstrategiaAsignacion.ENLAZADA
+                        ? Long.BYTES : 0;
+                int leidos = 0;
+                for (BloqueAsignado bloque : mapa) {
+                    if (bloque.getRol() == BloqueAsignado.Rol.INDICE) {
+                        continue;
+                    }
+                    byte[] enDisco = montaje.getDisco().leer(
+                            bloque.getOffset() + saltoEncabezado,
+                            bloque.getBytesArchivo());
+                    byte[] esperado = Arrays.copyOfRange(datos, leidos,
+                            leidos + bloque.getBytesArchivo());
+                    if (!Arrays.equals(enDisco, esperado)) {
+                        throw new IllegalStateException(
+                                "El offset del bloque " + bloque.getIndice()
+                                + " no contiene el fragmento esperado.");
+                    }
+                    leidos += bloque.getBytesArchivo();
+                }
+                if (leidos != datos.length) {
+                    throw new IllegalStateException(
+                            "El mapa no cubre todo el archivo: " + leidos);
+                }
+                System.out.println("Bloques en el mapa: " + mapa.size());
+                System.out.println("Offsets reales verificados: CORRECTO");
+            }
         } finally {
             Arrays.fill(clave, '\0');
             if (creado) {
