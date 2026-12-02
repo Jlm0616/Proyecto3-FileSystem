@@ -111,6 +111,31 @@ public final class ServicioAtributosFCB {
         }
     }
 
+    /**
+     * chgrp -R: cambia el grupo del FCB y de todo su subarbol.
+     * Primero valida TODAS las entradas (propietario o root, grupo
+     * existente y permitido) y solo entonces escribe, para no dejar
+     * el arbol cambiado a medias si alguna entrada no es del usuario.
+     */
+    public int chgrpRecursivo(int idFCB, String nombreNuevoGrupo,
+            Usuario actor) throws IOException {
+        synchronized (disco) {
+            List<FCB> subarbol = reunirSubarbol(idFCB);
+            for (FCB entrada : subarbol) {
+                try {
+                    exigirPropietarioORoot(entrada, actor);
+                } catch (IOException e) {
+                    throw new IOException(e.getMessage() + " (" + entrada.getNombre()
+                            + "); no se modifico ninguna entrada.");
+                }
+            }
+            for (FCB entrada : subarbol) {
+                chgrp(entrada.getId(), nombreNuevoGrupo, actor);
+            }
+            return subarbol.size();
+        }
+    }
+
     /** Entradas del subarbol en preorden, sin repetir (protege de ciclos). */
     private List<FCB> reunirSubarbol(int idFCB) throws IOException {
         List<FCB> resultado = new ArrayList<>();
