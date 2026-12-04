@@ -158,6 +158,9 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                     case "ls":
                         listarConOpciones(argumento);
                         break;
+                    case "whereis":
+                        buscarArchivo(argumento);
+                        break;
                     case "mkdir":
                         crearDirectorio(argumento);
                         break;
@@ -248,6 +251,7 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         System.out.println("  cd ruta                Cambiar de directorio (/, .., absolutas o relativas)");
         System.out.println("  ls [-R] [ruta]         Listar contenido (-R recursivo)");
         System.out.println("  mkdir ruta [ruta2 ...] Crear uno o varios directorios");
+        System.out.println("  whereis nombre         Buscar archivos y directorios por nombre");
         System.out.println(" Archivos");
         System.out.println("  touch ruta             Crear un archivo vacio");
         System.out.println("  cat ruta               Mostrar el contenido (abre y cierra el archivo)");
@@ -621,6 +625,39 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         List<FCB> hijos = servicioDirectorios.listarHijos(destino.getId());
         for (FCB hijo : hijos) {
             System.out.println(hijo.getNombre() + (hijo.esDirectorio() ? "/" : ""));
+        }
+    }
+
+    /**
+     * Busca archivos y directorios por nombre en toda la tabla de FCB.
+     * El listado es global: no filtra por permisos del usuario actual.
+     * Admite comodines como *.txt y nota?.md.
+     */
+    private void buscarArchivo(String argumento) throws IOException {
+        exigirDiscoMontado();
+
+        String patron = argumento.trim();
+        if (patron.isEmpty() || patron.contains(" ")) {
+            System.out.println("Uso: whereis nombre");
+            return;
+        }
+
+        long cantidadFCB = montaje.getGestorFCB().getDistribucion().getCantidadFCB();
+        int encontrados = 0;
+
+        for (long i = 0; i < cantidadFCB; i++) {
+            FCB fcb = montaje.getGestorFCB().leerFCB(i);
+            if (fcb == null) {
+                continue;
+            }
+            if (ServicioEntradas.coincide(fcb.getNombre(), patron)) {
+                System.out.println(servicioRutas.obtenerRutaAbsoluta(fcb.getId()));
+                encontrados++;
+            }
+        }
+
+        if (encontrados == 0) {
+            System.out.println("No se encontro: " + patron);
         }
     }
 
