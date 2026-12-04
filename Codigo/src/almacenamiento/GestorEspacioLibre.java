@@ -1,6 +1,7 @@
 package almacenamiento;
 
 import java.io.IOException;
+import java.nio.channels.FileLock;
 import modelo.disco.Superbloque;
 
 /**
@@ -66,7 +67,10 @@ public final class GestorEspacioLibre {
         validarIndice(indiceBloque);
 
         synchronized (disco) {
-            return consultarBit(indiceBloque);
+            try (FileLock candado = disco.bloquearRegion(
+                    inicioBitmap, tamanoBitmap)) {
+                return consultarBit(indiceBloque);
+            }
         }
     }
 
@@ -79,14 +83,17 @@ public final class GestorEspacioLibre {
         validarIndice(indiceBloque);
 
         synchronized (disco) {
+            try (FileLock candado = disco.bloquearRegion(
+                    inicioBitmap, tamanoBitmap)) {
 
-            if (consultarBit(indiceBloque)) {
-                throw new IllegalStateException(
-                        "El bloque ya esta ocupado: "
-                        + indiceBloque);
+                if (consultarBit(indiceBloque)) {
+                    throw new IllegalStateException(
+                            "El bloque ya esta ocupado: "
+                            + indiceBloque);
+                }
+
+                modificarBit(indiceBloque, true);
             }
-
-            modificarBit(indiceBloque, true);
         }
     }
 
@@ -99,14 +106,17 @@ public final class GestorEspacioLibre {
         validarIndice(indiceBloque);
 
         synchronized (disco) {
+            try (FileLock candado = disco.bloquearRegion(
+                    inicioBitmap, tamanoBitmap)) {
 
-            if (!consultarBit(indiceBloque)) {
-                throw new IllegalStateException(
-                        "El bloque ya esta libre: "
-                        + indiceBloque);
+                if (!consultarBit(indiceBloque)) {
+                    throw new IllegalStateException(
+                            "El bloque ya esta libre: "
+                            + indiceBloque);
+                }
+
+                modificarBit(indiceBloque, false);
             }
-
-            modificarBit(indiceBloque, false);
         }
     }
 
@@ -119,29 +129,32 @@ public final class GestorEspacioLibre {
             throws IOException {
 
         synchronized (disco) {
+            try (FileLock candado = disco.bloquearRegion(
+                    inicioBitmap, tamanoBitmap)) {
 
-            byte[] bitmap =
-                    disco.leer(inicioBitmap, tamanoBitmap);
+                byte[] bitmap =
+                        disco.leer(inicioBitmap, tamanoBitmap);
 
-            for (long indice = 0;
-                    indice < cantidadBloques;
-                    indice++) {
+                for (long indice = 0;
+                        indice < cantidadBloques;
+                        indice++) {
 
-                int indiceByte = (int) (indice / 8);
-                int mascara = 1 << (int) (indice % 8);
+                    int indiceByte = (int) (indice / 8);
+                    int mascara = 1 << (int) (indice % 8);
 
-                int valor = Byte.toUnsignedInt(
-                        bitmap[indiceByte]);
+                    int valor = Byte.toUnsignedInt(
+                            bitmap[indiceByte]);
 
-                if ((valor & mascara) == 0) {
+                    if ((valor & mascara) == 0) {
 
-                    modificarBit(indice, true);
+                        modificarBit(indice, true);
 
-                    return indice;
+                        return indice;
+                    }
                 }
-            }
 
-            return -1;
+                return -1;
+            }
         }
     }
 
@@ -152,29 +165,32 @@ public final class GestorEspacioLibre {
             throws IOException {
 
         synchronized (disco) {
+            try (FileLock candado = disco.bloquearRegion(
+                    inicioBitmap, tamanoBitmap)) {
 
-            byte[] bitmap =
-                    disco.leer(inicioBitmap, tamanoBitmap);
+                byte[] bitmap =
+                        disco.leer(inicioBitmap, tamanoBitmap);
 
-            long ocupados = 0;
+                long ocupados = 0;
 
-            for (int i = 0; i < bitmap.length; i++) {
+                for (int i = 0; i < bitmap.length; i++) {
 
-                int valor = Byte.toUnsignedInt(bitmap[i]);
+                    int valor = Byte.toUnsignedInt(bitmap[i]);
 
-                // Ignorar bits sobrantes del ultimo byte.
-                int bitsValidos = (int) Math.min(
-                        8, cantidadBloques - (long) i * 8);
+                    // Ignorar bits sobrantes del ultimo byte.
+                    int bitsValidos = (int) Math.min(
+                            8, cantidadBloques - (long) i * 8);
 
-                for (int bit = 0; bit < bitsValidos; bit++) {
+                    for (int bit = 0; bit < bitsValidos; bit++) {
 
-                    if ((valor & (1 << bit)) != 0) {
-                        ocupados++;
+                        if ((valor & (1 << bit)) != 0) {
+                            ocupados++;
+                        }
                     }
                 }
-            }
 
-            return ocupados;
+                return ocupados;
+            }
         }
     }
 
