@@ -1,4 +1,3 @@
-
 package modelo.archivos;
 
 import java.nio.charset.StandardCharsets;
@@ -13,7 +12,8 @@ public final class FCB {
 
     public enum Tipo {
         ARCHIVO,
-        DIRECTORIO
+        DIRECTORIO,
+        ENLACE
     }
 
     public static final int ID_RAIZ = 0;
@@ -256,6 +256,37 @@ public final class FCB {
         );
     }
 
+    /**
+     * Crea un enlace simbolico inicialmente vacio.
+     * El contenido del enlace almacenara la ruta absoluta del destino.
+     */
+    public static FCB crearEnlace(
+            int id,
+            int idPadre,
+            String nombre,
+            int idPropietario,
+            int idGrupo) {
+
+        long ahora = System.currentTimeMillis();
+
+        return new FCB(
+                id,
+                idPadre,
+                nombre,
+                Tipo.ENLACE,
+                idPropietario,
+                idGrupo,
+                0777,
+                0,
+                SIN_BLOQUE,
+                0,
+                ahora,
+                ahora,
+                ahora,
+                1
+        );
+    }
+
     public int getId() {
         return id;
     }
@@ -318,6 +349,10 @@ public final class FCB {
 
     public boolean esArchivo() {
         return tipo == Tipo.ARCHIVO;
+    }
+
+    public boolean esEnlace() {
+        return tipo == Tipo.ENLACE;
     }
 
     public boolean esRaiz() {

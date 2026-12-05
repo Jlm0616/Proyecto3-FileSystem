@@ -16,6 +16,8 @@ import java.util.Scanner;
 import java.util.concurrent.ThreadLocalRandom;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.HashSet;
+import java.util.Set;
 import modelo.archivos.BloqueAsignado;
 import modelo.archivos.EntradaArchivoAbierto;
 import modelo.archivos.FCB;
@@ -167,6 +169,9 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                     case "touch":
                         crearArchivo(argumento);
                         break;
+                    case "ln":
+                        crearEnlace(argumento);
+                        break;
                     case "rm":
                         eliminarEntrada(argumento);
                         break;
@@ -254,6 +259,7 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         System.out.println("  whereis nombre         Buscar archivos y directorios por nombre");
         System.out.println(" Archivos");
         System.out.println("  touch ruta             Crear un archivo vacio");
+        System.out.println("  ln destino enlace      Crear enlace simbolico a un archivo");
         System.out.println("  cat ruta               Mostrar el contenido (abre y cierra el archivo)");
         System.out.println("  less ruta              Ver por paginas (q para salir y cerrar)");
         System.out.println("  write ruta texto       Reemplazar contenido (provisional hasta note)");
@@ -624,7 +630,8 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         servicioPermisos.exigirListado(destino, sesion.getUsuarioActual());
         List<FCB> hijos = servicioDirectorios.listarHijos(destino.getId());
         for (FCB hijo : hijos) {
-            System.out.println(hijo.getNombre() + (hijo.esDirectorio() ? "/" : ""));
+            System.out.println(hijo.getNombre() + (hijo.esDirectorio() ? "/"
+                    : hijo.esEnlace() ? " -> " + obtenerDestinoEnlace(hijo) : ""));
         }
     }
 
@@ -743,6 +750,82 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                 + servicioRutas.obtenerRutaAbsoluta(creado.getId()));
     }
 
+    /** Crea un enlace simbolico cuya informacion es la ruta absoluta del destino. */
+    private void crearEnlace(String argumento) throws IOException {
+        exigirDiscoMontado();
+        String[] partes = argumento.trim().split("\\s+");
+        if (argumento.isBlank() || partes.length != 2) {
+            System.out.println("Uso: ln destino nombreEnlace");
+            return;
+        }
+
+        FCB destino = servicioRutas.resolver(partes[0], sesion.getDirectorioActual());
+        // Se admiten enlaces a archivos y a otros enlaces que terminen en un archivo.
+        servicioPermisos.exigirRecorrido(destino, sesion.getUsuarioActual());
+        destino = seguirEnlace(destino);
+        if (!destino.esArchivo()) {
+            throw new IOException("El destino no es un archivo: " + partes[0]);
+        }
+        servicioPermisos.exigirRecorrido(destino, sesion.getUsuarioActual());
+        servicioPermisos.exigir(destino, sesion.getUsuarioActual(), ServicioPermisos.LEER);
+
+        FCB padre = resolverPadreDeRuta(partes[1]);
+        servicioPermisos.exigirModificarDirectorio(padre, sesion.getUsuarioActual());
+        String rutaAbsoluta = servicioRutas.obtenerRutaAbsoluta(destino.getId());
+
+        FCB enlace = servicioEntradas.crearEnlace(partes[1], sesion.getDirectorioActual(),
+                sesion.getUsuarioActual().getId(),
+                sesion.getUsuarioActual().getIdGrupoPrincipal());
+        try {
+            servicioContenido.escribir(enlace.getId(),
+                    rutaAbsoluta.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException | RuntimeException error) {
+            // No dejar un enlace vacio si falla la escritura de su destino.
+            try {
+                servicioEntradas.eliminar(partes[1], sesion.getDirectorioActual(),
+                        false, sesion.getDirectorioActual());
+            } catch (IOException | RuntimeException limpieza) {
+                error.addSuppressed(limpieza);
+            }
+            throw error;
+        }
+        System.out.println("Enlace creado: "
+                + servicioRutas.obtenerRutaAbsoluta(enlace.getId())
+                + " -> " + rutaAbsoluta);
+    }
+
+    /** Ruta guardada en el contenido del FCB del enlace. */
+    private String obtenerDestinoEnlace(FCB enlace) throws IOException {
+        return new String(servicioContenido.leer(enlace.getId()),
+                StandardCharsets.UTF_8);
+    }
+
+    /** Sigue enlaces simbolicos; detecta enlaces rotos y ciclos. */
+    private FCB seguirEnlace(FCB entrada) throws IOException {
+        Set<Integer> visitados = new HashSet<>();
+        FCB actual = entrada;
+        while (actual.esEnlace()) {
+            if (!visitados.add(actual.getId())) {
+                throw new IOException("Ciclo de enlaces simbolicos.");
+            }
+            servicioPermisos.exigirRecorrido(actual, sesion.getUsuarioActual());
+            String destino = obtenerDestinoEnlace(actual);
+            if (!destino.startsWith("/")) {
+                throw new IOException("Enlace roto: " + actual.getNombre());
+            }
+            try {
+                actual = servicioRutas.resolver(destino, FCB.ID_RAIZ);
+            } catch (IOException ex) {
+                if (ex.getMessage() != null
+                        && ex.getMessage().startsWith("No existe la ruta:")) {
+                    throw new IOException("Enlace roto: " + actual.getNombre(), ex);
+                }
+                throw ex;
+            }
+        }
+        return actual;
+    }
+
     /** Borra una entrada; rm -R tambien borra arboles de archivos con datos. */
     private void eliminarEntrada(String argumento) throws IOException {
         exigirDiscoMontado();
@@ -808,7 +891,7 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
             System.out.println("Uso: cat ruta");
             return;
         }
-        FCB fcb = servicioRutas.resolver(ruta, sesion.getDirectorioActual());
+        FCB fcb = seguirEnlace(servicioRutas.resolver(ruta, sesion.getDirectorioActual()));
         if (!fcb.esArchivo()) {
             throw new IOException("No es un archivo: " + ruta);
         }
@@ -838,7 +921,7 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
             System.out.println("Uso: less ruta");
             return;
         }
-        FCB fcb = servicioRutas.resolver(ruta, sesion.getDirectorioActual());
+        FCB fcb = seguirEnlace(servicioRutas.resolver(ruta, sesion.getDirectorioActual()));
         if (!fcb.esArchivo()) {
             throw new IOException("No es un archivo: " + ruta);
         }
@@ -939,7 +1022,11 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
 
         System.out.println("FCB #" + fcb.getId() + "  " + rutaDeFCB(fcb.getId()));
         imprimirAtributo("Nombre", fcb.getNombre());
-        imprimirAtributo("Tipo", fcb.esDirectorio() ? "Directorio" : "Archivo");
+        imprimirAtributo("Tipo", fcb.esDirectorio() ? "Directorio"
+                : fcb.esEnlace() ? "Enlace" : "Archivo");
+        if (fcb.esEnlace()) {
+            imprimirAtributo("Apunta a", obtenerDestinoEnlace(fcb));
+        }
         imprimirAtributo("Ubicacion", fcb.esRaiz() ? "(raiz)"
                 : rutaDeFCB(fcb.getIdPadre()) + " (FCB padre #" + fcb.getIdPadre() + ")");
         imprimirAtributo("Propietario", nombreDeUsuario(fcb.getIdPropietario())
@@ -958,7 +1045,7 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                 + " (0x" + Long.toHexString(offsetRegistro).toUpperCase(Locale.ROOT)
                 + ") del .fs, " + DistribucionMetadatos.TAMANO_REGISTRO_FCB + " bytes");
         mostrarEstadoApertura(fcb);
-        if (fcb.esArchivo()) {
+        if (fcb.esArchivo() || fcb.esEnlace()) {
             List<BloqueAsignado> mapa = mostrarMapaBloques(fcb);
             if (volcado) {
                 // Leer el contenido exige permiso de lectura, igual que cat.
@@ -1079,7 +1166,7 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
      * incluidas otras terminales sobre el mismo disco.
      */
     private void mostrarEstadoApertura(FCB fcb) throws IOException {
-        if (!fcb.esArchivo()) {
+        if (!fcb.esArchivo() && !fcb.esEnlace()) {
             imprimirAtributo("Estado", "- (los directorios no se abren)");
             return;
         }
@@ -1106,7 +1193,8 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
 
     /** Permisos al estilo ls -l: d/- seguido de rwx de dueno, grupo y otros. */
     private static String cadenaPermisos(FCB fcb) {
-        StringBuilder texto = new StringBuilder(fcb.esDirectorio() ? "d" : "-");
+        StringBuilder texto = new StringBuilder(fcb.esDirectorio() ? "d"
+                : fcb.esEnlace() ? "l" : "-");
         String letras = "rwx";
         for (int bit = 8; bit >= 0; bit--) {
             texto.append((fcb.getPermisos() & (1 << bit)) != 0
@@ -1194,7 +1282,7 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         if (texto.length() >= 2 && texto.startsWith("\"") && texto.endsWith("\"")) {
             texto = texto.substring(1, texto.length() - 1);
         }
-        FCB fcb = servicioRutas.resolver(ruta, sesion.getDirectorioActual());
+        FCB fcb = seguirEnlace(servicioRutas.resolver(ruta, sesion.getDirectorioActual()));
         if (!fcb.esArchivo()) {
             throw new IOException("No es un archivo: " + ruta);
         }

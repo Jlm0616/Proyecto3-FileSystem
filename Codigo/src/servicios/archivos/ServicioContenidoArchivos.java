@@ -84,7 +84,7 @@ public final class ServicioContenidoArchivos {
             }
 
             List<BloqueAsignado> mapa = new ArrayList<>();
-            if (!fcb.esArchivo() || fcb.getCantidadBloques() == 0) {
+            if ((!fcb.esArchivo() && !fcb.esEnlace()) || fcb.getCantidadBloques() == 0) {
                 return mapa;
             }
 
@@ -346,7 +346,7 @@ public final class ServicioContenidoArchivos {
             );
         }
 
-        if (!fcb.esArchivo()) {
+        if (!fcb.esArchivo() && !fcb.esEnlace()) {
             throw new IOException(
                     "La entrada es un directorio, no un archivo."
             );

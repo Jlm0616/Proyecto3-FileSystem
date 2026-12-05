@@ -27,6 +27,7 @@ public final class SerializadorFCB {
     private static final int VERSION = 1;
     private static final int TIPO_ARCHIVO = 1;
     private static final int TIPO_DIRECTORIO = 2;
+    private static final int TIPO_ENLACE = 3;
     private static final int OFFSET_NOMBRE = 88;
 
     private SerializadorFCB() {
@@ -49,7 +50,9 @@ public final class SerializadorFCB {
         buffer.putInt(VERSION);
         buffer.putInt(fcb.getId());
         buffer.putInt(fcb.getIdPadre());
-        buffer.putInt(fcb.esDirectorio() ? TIPO_DIRECTORIO : TIPO_ARCHIVO);
+        int codigoTipo = fcb.esDirectorio() ? TIPO_DIRECTORIO
+                : fcb.esEnlace() ? TIPO_ENLACE : TIPO_ARCHIVO;
+        buffer.putInt(codigoTipo);
         buffer.putInt(fcb.getIdPropietario());
         buffer.putInt(fcb.getIdGrupo());
         buffer.putInt(fcb.getPermisos());
@@ -91,6 +94,8 @@ public final class SerializadorFCB {
             tipo = FCB.Tipo.ARCHIVO;
         } else if (codigoTipo == TIPO_DIRECTORIO) {
             tipo = FCB.Tipo.DIRECTORIO;
+        } else if (codigoTipo == TIPO_ENLACE) {
+            tipo = FCB.Tipo.ENLACE;
         } else {
             throw new IllegalArgumentException("Tipo de FCB invalido.");
         }

@@ -130,6 +130,18 @@ public final class ServicioEntradas {
         return nuevo;
     }
 
+    /** Crea un enlace simbolico vacio, cuyo contenido guardara la ruta destino. */
+    public synchronized FCB crearEnlace(String ruta, int actual,
+            int propietario, int grupo) throws IOException {
+        Destino destino = separarDestino(ruta, actual);
+        comprobarNombreLibre(destino.padre.getId(), destino.nombre, -1);
+        long libre = buscarLibre();
+        FCB nuevo = FCB.crearEnlace((int) libre, destino.padre.getId(),
+                destino.nombre, propietario, grupo);
+        gestor.guardarFCB(libre, nuevo);
+        return nuevo;
+    }
+
     /**
      * Mueve o renombra un FCB conservando su ID y su referencia a bloques.
      * Si destino existe y es un directorio, mueve dentro de el con el mismo nombre.
@@ -246,7 +258,7 @@ public final class ServicioEntradas {
                 throw new IOException("Directorio con bloques inesperados: "
                         + fcb.getNombre());
             }
-            if (fcb.esArchivo() && tieneDatos && contenido == null) {
+            if ((fcb.esArchivo() || fcb.esEnlace()) && tieneDatos && contenido == null) {
                 throw new IOException("No hay un gestor de contenido para liberar bloques: "
                         + fcb.getNombre());
             }
@@ -255,7 +267,7 @@ public final class ServicioEntradas {
         // No es una transaccion atomica; ante un error de I/O puede
         // quedar parte del arbol eliminada.
         for (FCB fcb : orden) {
-            if (fcb.esArchivo() && contenido != null
+            if ((fcb.esArchivo() || fcb.esEnlace()) && contenido != null
                     && (fcb.getCantidadBloques() != 0
                         || fcb.getBloqueInicial() != FCB.SIN_BLOQUE
                         || fcb.getTamanoBytes() != 0)) {
