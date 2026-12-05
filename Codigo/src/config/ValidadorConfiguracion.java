@@ -1,4 +1,3 @@
-
 package config;
 
 /**
@@ -7,6 +6,9 @@ package config;
  * No crea archivos ni modifica configuraciones.
  */
 public final class ValidadorConfiguracion {
+
+    /** Tamaño mínimo práctico admitido para los bloques de datos. */
+    private static final int TAMANO_MINIMO_BLOQUE = 64;
 
     private ValidadorConfiguracion() {
         // Clase utilitaria: no necesita instancias.
@@ -29,9 +31,10 @@ public final class ValidadorConfiguracion {
                     "Debe seleccionar una estrategia de asignacion.");
         }
 
+        validarBloqueSegunEstrategia(config);
+
         if (config.getTamanoDiscoBytes()
                 / config.getTamanoBloqueBytes() < 16) {
-
             throw new IllegalArgumentException(
                     "El disco debe contener al menos 16 bloques teoricos.");
         }
@@ -73,9 +76,47 @@ public final class ValidadorConfiguracion {
 
     private static void validarTamanoBloque(int tamano) {
 
-        if (tamano <= 0) {
+        if (tamano < TAMANO_MINIMO_BLOQUE) {
             throw new IllegalArgumentException(
-                    "El tamano del bloque debe ser mayor que cero.");
+                    "El tamano del bloque debe ser de al menos "
+                    + TAMANO_MINIMO_BLOQUE + " bytes.");
+        }
+    }
+
+    /**
+     * Verifica las necesidades de cada estrategia de asignación.
+     *
+     * ENLAZADA utiliza 8 bytes por bloque para el enlace siguiente.
+     * INDEXADA utiliza 8 bytes para el contador y al menos 8 para un índice.
+     */
+    private static void validarBloqueSegunEstrategia(
+            ConfiguracionDisco config) {
+
+        int tamano = config.getTamanoBloqueBytes();
+
+        switch (config.getEstrategiaAsignacion()) {
+            case CONTIGUA:
+                break;
+
+            case ENLAZADA:
+                if (tamano <= Long.BYTES) {
+                    throw new IllegalArgumentException(
+                            "La asignacion ENLAZADA requiere "
+                            + "bloques de al menos 9 bytes.");
+                }
+                break;
+
+            case INDEXADA:
+                if (tamano < Long.BYTES * 2) {
+                    throw new IllegalArgumentException(
+                            "La asignacion INDEXADA requiere "
+                            + "bloques de al menos 16 bytes.");
+                }
+                break;
+
+            default:
+                throw new IllegalArgumentException(
+                        "Estrategia de asignacion no reconocida.");
         }
     }
 }
