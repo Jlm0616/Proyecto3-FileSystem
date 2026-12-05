@@ -1636,7 +1636,7 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         // Sin consola real (NetBeans, GUI, entrada redirigida) no se puede
         // ocultar lo que se escribe. Se avisa una sola vez por sesion.
         if (!avisoContrasenaVisibleMostrado) {
-            System.out.println("Aviso: esta terminal no puede ocultar las contrasenas.");
+            System.out.println("Aviso: esta terminal puede ocultar las contrasenas.");
             avisoContrasenaVisibleMostrado = true;
         }
         return solicitarTexto(mensaje).toCharArray();
