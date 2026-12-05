@@ -8,6 +8,7 @@ import java.io.Console;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.channels.FileLock;
 import java.util.Arrays;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
@@ -127,7 +128,7 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                         mostrarUsuarioActual(argumento);
                         break;
                     case "groupadd":
-                        crearGrupo(argumento);
+                        ejecutarConCandado(() -> { crearGrupo(argumento); return null; });
                         break;
                     case "useradd":
                         crearUsuario(argumento);
@@ -139,13 +140,13 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                         cambiarContrasena(argumento);
                         break;
                     case "chmod":
-                        cambiarPermisos(argumento);
+                        ejecutarConCandado(() -> { cambiarPermisos(argumento); return null; });
                         break;
                     case "chown":
-                        cambiarPropietario(argumento);
+                        ejecutarConCandado(() -> { cambiarPropietario(argumento); return null; });
                         break;
                     case "chgrp":
-                        cambiarGrupo(argumento);
+                        ejecutarConCandado(() -> { cambiarGrupo(argumento); return null; });
                         break;
                     case "pwd":
                         if (!argumento.isEmpty()) {
@@ -164,19 +165,19 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                         buscarArchivo(argumento);
                         break;
                     case "mkdir":
-                        crearDirectorio(argumento);
+                        ejecutarConCandado(() -> { crearDirectorio(argumento); return null; });
                         break;
                     case "touch":
-                        crearArchivo(argumento);
+                        ejecutarConCandado(() -> { crearArchivo(argumento); return null; });
                         break;
                     case "ln":
-                        crearEnlace(argumento);
+                        ejecutarConCandado(() -> { crearEnlace(argumento); return null; });
                         break;
                     case "rm":
-                        eliminarEntrada(argumento);
+                        ejecutarConCandado(() -> { eliminarEntrada(argumento); return null; });
                         break;
                     case "mv":
-                        moverEntrada(argumento);
+                        ejecutarConCandado(() -> { moverEntrada(argumento); return null; });
                         break;
                     case "cat":
                         mostrarContenido(argumento);
@@ -192,7 +193,7 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                         mostrarFCB(argumento);
                         break;
                     case "write":
-                        escribirContenido(argumento);
+                        ejecutarConCandado(() -> { escribirContenido(argumento); return null; });
                         break;
                     case "clear":
                     case "cls":
@@ -481,13 +482,13 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                         "Las contrasenas no coinciden o estan vacias.");
             }
             if (crearGrupoPropio) {
-                var grupo = servicioUsuariosGrupos.crearGrupo(
-                        nombreGrupo, sesion.getUsuarioActual());
+                var grupo = ejecutarConCandado(() -> servicioUsuariosGrupos.crearGrupo(
+                        nombreGrupo, sesion.getUsuarioActual()));
                 System.out.println("Grupo creado: " + grupo.getNombre()
                         + " (GID=" + grupo.getId() + ")");
             }
-            var usuario = servicioUsuariosGrupos.crearUsuario(nombre, nombreGrupo,
-                    nombreCompleto, clave, sesion.getUsuarioActual());
+            var usuario = ejecutarConCandado(() -> servicioUsuariosGrupos.crearUsuario(
+                    nombre, nombreGrupo, nombreCompleto, clave, sesion.getUsuarioActual()));
             System.out.println("Usuario creado: " + usuario.getNombreUsuario()
                     + " - " + usuario.getNombreCompleto()
                     + " (UID=" + usuario.getId() + ", grupo=" + nombreGrupo
@@ -551,8 +552,10 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
             if (nueva.length == 0 || !Arrays.equals(nueva, confirmar)) {
                 throw new IOException("Las contrasenas no coinciden o estan vacias.");
             }
-            var actualizado = servicioUsuariosGrupos.cambiarContrasena(
-                    nombre, sesion.getUsuarioActual(), anterior, nueva);
+            final char[] claveAnterior = anterior;
+            final char[] claveNueva = nueva;
+            var actualizado = ejecutarConCandado(() -> servicioUsuariosGrupos.cambiarContrasena(
+                    nombre, sesion.getUsuarioActual(), claveAnterior, claveNueva));
             if (sesion.getUsuarioActual().getId() == actualizado.getId()) {
                 sesion.cambiarUsuario(actualizado, sesion.getDirectorioActual());
             }
@@ -1423,6 +1426,26 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
     private void limpiarPantalla() {
         System.out.print("\u001b[H\u001b[2J");
         System.out.flush();
+    }
+
+    /**
+     * Ejecuta una operacion completa de escritura bajo un candado compartido
+     * por las terminales que montan el mismo archivo .fs.
+     * Nunca mantenerlo mientras se solicita entrada interactiva al usuario.
+     */
+    @FunctionalInterface
+    private interface OperacionDisco<T> {
+        T ejecutar() throws IOException;
+    }
+
+    private <T> T ejecutarConCandado(OperacionDisco<T> operacion) throws IOException {
+        exigirDiscoMontado();
+        var disco = montaje.getDisco();
+        synchronized (disco) {
+            try (FileLock candado = disco.bloquearVolumen()) {
+                return operacion.ejecutar();
+            }
+        }
     }
 
     private void exigirDiscoMontado() {

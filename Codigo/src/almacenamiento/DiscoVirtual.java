@@ -356,6 +356,19 @@ public final class DiscoVirtual implements AutoCloseable {
     }
 
     /**
+     * Bloquea exclusivamente el byte inmediatamente posterior al volumen.
+     * Este candado coordina operaciones completas entre procesos sin
+     * bloquear las regiones de datos y metadatos del disco virtual.
+     *
+     * Debe usarse dentro de synchronized (disco), mediante
+     * try-with-resources, sin adquirirlo dos veces en la misma operacion.
+     */
+    public FileLock bloquearVolumen() throws IOException {
+        long tamano = superbloque.getTamanoDiscoBytes();
+        return archivo.getChannel().lock(tamano, 1L, false);
+    }
+
+    /**
      * Verifica los limites de lectura y escritura.
      */
     private void validarRango(
