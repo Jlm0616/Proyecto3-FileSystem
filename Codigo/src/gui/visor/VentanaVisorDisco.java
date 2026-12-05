@@ -38,7 +38,6 @@ public final class VentanaVisorDisco extends JDialog {
         tabs.addTab("Bloques", mapa);
         tabs.addTab("Estructura", estructura);
         tabs.addTab("Hexadecimal", crearHex());
-        tabs.addTab("Archivos", new PanelExploradorArchivos());
         // Etiquetas transparentes: no ocultan el fondo de la pestana activa.
         for (int i = 0; i < tabs.getTabCount(); i++) {
             JLabel etiqueta = new JLabel(
