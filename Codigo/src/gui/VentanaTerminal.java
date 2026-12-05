@@ -17,6 +17,9 @@ import java.awt.Font;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import javax.swing.JOptionPane;
 import java.util.Locale;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
@@ -60,6 +63,14 @@ public final class VentanaTerminal extends JFrame {
     /** Secuencia de escape ANSI en curso (ej. ESC[2J que envia clear). */
     private final StringBuilder secuenciaEscape = new StringBuilder();
     private boolean leyendoEscape;
+
+    /** Protocolo note del proceso hijo; se analiza antes de colorear texto. */
+    private final StringBuilder protocoloNote = new StringBuilder();
+    private String contenidoGuardadoNote;
+    private String contenidoEnviadoNote;
+    private boolean guardadoPendiente;
+    private boolean salirTrasGuardar;
+
 
     public VentanaTerminal(String discoInicial) {
         super("myFileSystem - Sistema de Archivos Virtual");
@@ -186,6 +197,7 @@ public final class VentanaTerminal extends JFrame {
     }
 
     private void limpiarTerminal() {
+        if (terminal.estaEditando()) return;
         terminal.limpiar();
         inicioLinea = 0;
         pendiente.setLength(0);
@@ -226,6 +238,7 @@ public final class VentanaTerminal extends JFrame {
         conexion.setText("MOTOR DESCONECTADO");
         conexion.setForeground(TemaJarvis.SUAVE);
 
+        terminal.terminarEditor();
         comandos.deshabilitar();
 
         terminal.agregar(
@@ -234,7 +247,7 @@ public final class VentanaTerminal extends JFrame {
     }
 
     private void enviar(String texto, Boolean clave) {
-        if (!motor.activo()) {
+        if (terminal.estaEditando() || !motor.activo()) {
             return;
         }
 
@@ -258,8 +271,117 @@ public final class VentanaTerminal extends JFrame {
         }
     }
 
-    /** Colorea las lineas completas y reconoce el prompt dinamico. */
+    /** Intercepta las lineas privadas de note sin ocultar los prompts normales. */
     private void recibir(String fragmento) {
+        for (int i = 0; i < fragmento.length(); i++) {
+            char c = fragmento.charAt(i);
+            if (protocoloNote.length() > 0 || c == '@') {
+                protocoloNote.append(c);
+                String acumulado = protocoloNote.toString();
+                if (acumulado.startsWith("@@NOTE:")) {
+                    if (c == '\n') {
+                        manejarProtocoloNote(acumulado.trim());
+                        protocoloNote.setLength(0);
+                    }
+                } else if (!"@@NOTE:".startsWith(acumulado)) {
+                    protocoloNote.setLength(0);
+                    if (!terminal.estaEditando()) recibirNormal(acumulado);
+                }
+            } else if (!terminal.estaEditando()) {
+                recibirNormal(String.valueOf(c));
+            }
+        }
+    }
+
+    private static String decodificarNote(String valor) {
+        return new String(Base64.getDecoder().decode(valor), StandardCharsets.UTF_8);
+    }
+
+    private void manejarProtocoloNote(String mensaje) {
+        if (mensaje.startsWith("@@NOTE:OPEN:")) {
+            String[] partes = mensaje.split(":", 4);
+            if (partes.length != 4) return;
+            try {
+                String ruta = decodificarNote(partes[2]);
+                String contenido = decodificarNote(partes[3]);
+                contenidoGuardadoNote = contenido;
+                guardadoPendiente = false;
+                salirTrasGuardar = false;
+                comandos.modoEditor(true);
+                terminal.iniciarEditor(ruta, contenido,
+                        () -> guardarNote(false), this::salirNote);
+            } catch (IllegalArgumentException | IllegalStateException e) {
+                System.err.println("No se pudo iniciar note: " + e.getMessage());
+                terminarNote();
+            }
+        } else if (mensaje.equals("@@NOTE:OK")) {
+            guardadoPendiente = false;
+            contenidoGuardadoNote = contenidoEnviadoNote;
+            if (salirTrasGuardar) {
+                enviarControlNote("@@NOTE:CLOSE");
+                salirTrasGuardar = false;
+            }
+        } else if (mensaje.startsWith("@@NOTE:ERROR:")) {
+            guardadoPendiente = false;
+            salirTrasGuardar = false;
+            try {
+                JOptionPane.showMessageDialog(this,
+                        decodificarNote(mensaje.substring("@@NOTE:ERROR:".length())),
+                        "Error guardando note", JOptionPane.ERROR_MESSAGE);
+            } catch (IllegalArgumentException ex) {
+                JOptionPane.showMessageDialog(this, "No se pudo guardar el archivo.");
+            }
+        } else if (mensaje.equals("@@NOTE:CLOSED")) {
+            terminarNote();
+        }
+    }
+
+    private void guardarNote(boolean salirDespues) {
+        if (!terminal.estaEditando() || guardadoPendiente) return;
+        guardadoPendiente = true;
+        salirTrasGuardar = salirDespues;
+        String texto = terminal.contenidoEditor();
+        contenidoEnviadoNote = texto;
+        String encoded = Base64.getEncoder().encodeToString(texto.getBytes(StandardCharsets.UTF_8));
+        enviarControlNote("@@NOTE:SAVE:" + encoded);
+    }
+
+    private void salirNote() {
+        if (!terminal.estaEditando() || guardadoPendiente) return;
+        if (terminal.contenidoEditor().equals(contenidoGuardadoNote)) {
+            enviarControlNote("@@NOTE:CLOSE");
+            return;
+        }
+        int respuesta = JOptionPane.showConfirmDialog(this,
+                "Hay cambios sin guardar. ¿Desea guardarlos antes de salir?",
+                "Salir de note", JOptionPane.YES_NO_CANCEL_OPTION);
+        if (respuesta == JOptionPane.YES_OPTION) guardarNote(true);
+        else if (respuesta == JOptionPane.NO_OPTION) enviarControlNote("@@NOTE:CLOSE");
+    }
+
+    private void enviarControlNote(String mensaje) {
+        try {
+            motor.enviar(mensaje);
+        } catch (IOException e) {
+            JOptionPane.showMessageDialog(this,
+                    "No se pudo comunicar con el sistema: " + e.getMessage(),
+                    "note", JOptionPane.ERROR_MESSAGE);
+            guardadoPendiente = false;
+            salirTrasGuardar = false;
+        }
+    }
+
+    private void terminarNote() {
+        terminal.terminarEditor();
+        contenidoGuardadoNote = null;
+        contenidoEnviadoNote = null;
+        guardadoPendiente = false;
+        salirTrasGuardar = false;
+        comandos.modoEditor(false);
+    }
+
+    /** Colorea las lineas completas y reconoce el prompt dinamico. */
+    private void recibirNormal(String fragmento) {
         for (int i = 0; i < fragmento.length(); i++) {
             char caracter = fragmento.charAt(i);
 

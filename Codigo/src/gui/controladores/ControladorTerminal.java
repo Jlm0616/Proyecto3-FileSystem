@@ -24,7 +24,7 @@ public final class ControladorTerminal implements AutoCloseable {
         if (proceso != null) return;
         String java = Path.of(System.getProperty("java.home"), "bin", System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win") ? "java.exe": "java").toString();
         List<String>a = new ArrayList<>();
-        Collections.addAll(a, java, "-Dfile.encoding=UTF-8", "-cp", System.getProperty("java.class.path"), "launcher.myFileSystem");
+        Collections.addAll(a, java, "-Dfile.encoding=UTF-8", "-Dmyfilesystem.embeddedNote=true", "-cp", System.getProperty("java.class.path"), "launcher.myFileSystem");
         if (discoInicial != null && !discoInicial.isBlank()) a.add(discoInicial);
         proceso = new ProcessBuilder(a).redirectErrorStream(true).start();
         escritor = new BufferedWriter(new OutputStreamWriter(proceso.getOutputStream(), StandardCharsets.UTF_8));

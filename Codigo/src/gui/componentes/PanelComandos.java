@@ -18,6 +18,7 @@ public final class PanelComandos extends JPanel {
     private final java.util.List<String>historial = new ArrayList<>();
     private int posicion = 0;
     private boolean clave = false;
+    private boolean editorActivo = false;
 
     private BiConsumer<String, Boolean>receptor =(s, p) -> {
     };
@@ -70,19 +71,30 @@ public final class PanelComandos extends JPanel {
         enfocar();
     }
 
+    /** Desactiva la entrada de comandos mientras note ocupa la terminal. */
+    public void modoEditor(boolean activo) {
+        editorActivo = activo;
+        texto.setEnabled(!activo);
+        password.setEnabled(!activo);
+        modo.setText(activo ? "EDITANDO" : (clave ? "CONTRASEÑA" : "COMANDO"));
+        if (!activo) enfocar();
+    }
+
     public boolean esperandoClave() {
         return clave;
     }
 
     public void comandoRapido(String cmd) {
-        if (!clave) {
+        if (!clave && !editorActivo) {
             texto.setText(cmd);
             enviarNormal();
         }
     }
 
     public void enfocar() {
+        if (editorActivo) return;
         SwingUtilities.invokeLater(() -> {
+            if (editorActivo) return;
             if (clave) password.requestFocusInWindow(); else texto.requestFocusInWindow();
         });
     }
@@ -93,6 +105,7 @@ public final class PanelComandos extends JPanel {
     }
 
     private void enviarNormal() {
+        if (editorActivo) return;
         String s = texto.getText();
         texto.setText("");
         if (!s.isBlank()) {
@@ -103,6 +116,7 @@ public final class PanelComandos extends JPanel {
     }
 
     private void enviarClave() {
+        if (editorActivo) return;
         char[] secret = password.getPassword();
         password.setText("");
         try {

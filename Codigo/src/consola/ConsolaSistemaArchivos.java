@@ -195,6 +195,9 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
                     case "write":
                         ejecutarConCandado(() -> { escribirContenido(argumento); return null; });
                         break;
+                    case "note":
+                        editarConNote(argumento);
+                        break;
                     case "clear":
                     case "cls":
                         limpiarPantalla();
@@ -263,7 +266,8 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
         System.out.println("  ln destino enlace      Crear enlace simbolico a un archivo");
         System.out.println("  cat ruta               Mostrar el contenido (abre y cierra el archivo)");
         System.out.println("  less ruta              Ver por paginas (q para salir y cerrar)");
-        System.out.println("  write ruta texto       Reemplazar contenido (provisional hasta note)");
+        System.out.println("  write ruta texto       Reemplazar contenido directamente");
+        System.out.println("  note ruta              Editor de texto (Ctrl+X; consola :wq / :q)");
         System.out.println("  mv origen destino      Mover o renombrar");
         System.out.println("  rm [-R] ruta           Borrar archivo o directorio (-R recursivo)");
         System.out.println("                         Comodines: rm *, rm *.txt, rm docs/nota?.md");
@@ -1300,6 +1304,50 @@ public final class ConsolaSistemaArchivos implements AutoCloseable {
             cerrarArchivo(abierto);
         }
         System.out.println("Contenido guardado: " + datos.length + " bytes.");
+    }
+
+    /**
+     * note ruta: abre un archivo en modo escritura exclusivo y lo edita.
+     * No retiene el candado global durante la interaccion del usuario.
+     */
+    private void editarConNote(String ruta) throws IOException {
+        exigirDiscoMontado();
+        ruta = ruta.trim();
+        if (ruta.isEmpty() || ruta.contains(" ")) {
+            System.out.println("Uso: note ruta");
+            return;
+        }
+        FCB fcb = seguirEnlace(servicioRutas.resolver(ruta, sesion.getDirectorioActual()));
+        if (!fcb.esArchivo()) {
+            throw new IOException("No es un archivo: " + ruta);
+        }
+        servicioPermisos.exigirRecorrido(fcb, sesion.getUsuarioActual());
+        servicioPermisos.exigir(fcb, sesion.getUsuarioActual(), ServicioPermisos.LEER);
+        servicioPermisos.exigir(fcb, sesion.getUsuarioActual(), ServicioPermisos.ESCRIBIR);
+
+        EntradaArchivoAbierto abierto = abrirArchivo(fcb, EntradaArchivoAbierto.MODO_ESCRITURA);
+        try {
+            String original = new String(servicioContenido.leer(fcb.getId()),
+                    StandardCharsets.UTF_8);
+            final int idFCB = fcb.getId();
+            EditorNote.editar(ruta, original, entrada, texto -> {
+                byte[] datos = texto.getBytes(StandardCharsets.UTF_8);
+                ejecutarConCandado(() -> {
+                    FCB actual = montaje.getGestorFCB().leerFCB(idFCB);
+                    if (actual == null || !actual.esArchivo()) {
+                        throw new IOException("El archivo dejo de existir durante la edicion.");
+                    }
+                    servicioPermisos.exigirRecorrido(actual, sesion.getUsuarioActual());
+                    servicioPermisos.exigir(actual, sesion.getUsuarioActual(), ServicioPermisos.LEER);
+                    servicioPermisos.exigir(actual, sesion.getUsuarioActual(), ServicioPermisos.ESCRIBIR);
+                    servicioContenido.escribir(idFCB, datos);
+                    return null;
+                });
+                System.out.println("note: contenido guardado (" + datos.length + " bytes).");
+            });
+        } finally {
+            cerrarArchivo(abierto);
+        }
     }
 
     /** Renombra o mueve conservando la identidad del FCB. */
